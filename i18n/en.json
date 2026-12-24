@@ -1,0 +1,6 @@
+{
+  "nothing": "Songbook: nothing playing",
+  "paused": "Paused",
+  "hint": "Click: open · middle: play/pause · right or scroll: next",
+  "notBuilt": "Songbook isn't built yet: see its README"
+}

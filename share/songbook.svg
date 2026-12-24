@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Songbook</title>
+  <desc>An old record player seen from above, in Tokyo Night colors: a dark vinyl record with faint grooves and a blue label, a lilac tonearm resting its needle on it, and two curved lines beside the record as it spins and hums. Each piece has a hard shadow, as Omarchy's other app icons.</desc>
+  <defs>
+    <linearGradient id="label" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7aa2f7"/>
+      <stop offset="1" stop-color="#7dcfff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- The hum: two arcs around the record's left edge, the outer one fainter. -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M89.5 163.5 A196 196 0 0 0 89.5 388.5" stroke="#7dcfff" stroke-width="12"/>
+    <path d="M49 182.1 A222 222 0 0 0 49 369.9" stroke="#7aa2f7" stroke-width="10" opacity="0.55"/>
+  </g>
+
+  <!-- The record. -->
+  <circle cx="250" cy="284" r="170" fill="#0e0f17"/>
+  <circle cx="250" cy="276" r="170" fill="#1a1b26" stroke="#3b4261" stroke-width="3"/>
+  <g fill="none" stroke="#292e42" stroke-width="3">
+    <circle cx="250" cy="276" r="148"/>
+    <circle cx="250" cy="276" r="122"/>
+    <circle cx="250" cy="276" r="96"/>
+  </g>
+  <!-- Light catching the grooves as it turns. -->
+  <path d="M123.1 229.8 A135 135 0 0 1 203.8 149.1" fill="none" stroke="#565f89" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="250" cy="276" r="62" fill="url(#label)"/>
+  <circle cx="250" cy="276" r="9" fill="#1a1b26"/>
+
+  <!-- The tonearm: shadow, then the arm, its pivot and the needle's head. -->
+  <g transform="translate(0 8)" fill="#0e0f17" stroke="#0e0f17">
+    <path d="M420 112 L410 300 L352 346" fill="none" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="326" y="339" width="42" height="28" rx="7" transform="rotate(-38 347 353)"/>
+    <circle cx="420" cy="112" r="36" stroke="none"/>
+  </g>
+  <path d="M420 112 L410 300 L352 346" fill="none" stroke="#bb9af7" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="326" y="339" width="42" height="28" rx="7" fill="#bb9af7" transform="rotate(-38 347 353)"/>
+  <circle cx="420" cy="112" r="36" fill="#bb9af7"/>
+  <circle cx="420" cy="112" r="14" fill="#1a1b26"/>
+</svg>

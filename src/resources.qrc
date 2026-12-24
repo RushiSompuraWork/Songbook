@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="Reader.qml">Reader.qml</file>
+        <file alias="Tones.qml">Tones.qml</file>
+        <file alias="fonts/songbook-icons.ttf">fonts/songbook-icons.ttf</file>
+        <file alias="songbook.svg">../share/songbook.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="search.json">search.json</file>
+        <file alias="migrations/001_core.sql">migrations/001_core.sql</file>
+        <file alias="migrations/002_imports.sql">migrations/002_imports.sql</file>
+        <file alias="migrations/003_bookmarks.sql">migrations/003_bookmarks.sql</file>
+        <file alias="migrations/004_reading.sql">migrations/004_reading.sql</file>
+        <file alias="migrations/005_listening.sql">migrations/005_listening.sql</file>
+    </qresource>
+</RCC>

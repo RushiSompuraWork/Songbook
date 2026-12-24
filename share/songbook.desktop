@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Songbook
+Comment=Your music, books and radio
+Comment[da]=Din musik, dine bøger og radio
+Exec=songbook
+Icon=songbook
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=songbook

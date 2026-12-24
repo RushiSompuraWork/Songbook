@@ -1,0 +1,112 @@
+{
+ "about": "The Python Songbook's reader splitter (plugin/Shell.qml sentencesOf, run under node); a reading place's sentence number counts these.",
+ "cases": [
+  [
+   "Hello there. How are you? I'm fine!",
+   [
+    "Hello there.",
+    "How are you?",
+    "I'm fine!"
+   ]
+  ],
+  [
+   "Mr. Smith met Dr. Jones at St. Mary's.",
+   [
+    "Mr. Smith met Dr. Jones at St. Mary's."
+   ]
+  ],
+  [
+   "He said \"stop.\" Then left.",
+   [
+    "He said \"stop.\"",
+    "Then left."
+   ]
+  ],
+  [
+   "No end punctuation here",
+   [
+    "No end punctuation here"
+   ]
+  ],
+  [
+   "Wait... what?! Really.",
+   [
+    "Wait...",
+    "what?!",
+    "Really."
+   ]
+  ],
+  [
+   "A. B. Carter wrote it. Fine.",
+   [
+    "A. B. Carter wrote it.",
+    "Fine."
+   ]
+  ],
+  [
+   "Numbers 3.14 and 2.5 stay. Yes.",
+   [
+    "Numbers 3. 14 and 2. 5 stay.",
+    "Yes."
+   ]
+  ],
+  [
+   "  Spaces   and\nnew lines.  Next one.  ",
+   [
+    "Spaces and new lines.",
+    "Next one."
+   ]
+  ],
+  [
+   "",
+   []
+  ],
+  [
+   "(Brackets.) After them.",
+   [
+    "(Brackets.)",
+    "After them."
+   ]
+  ],
+  [
+   "Ellipsis… then more. The end",
+   [
+    "Ellipsis… then more.",
+    "The end"
+   ]
+  ],
+  [
+   "Chapter 028",
+   [
+    "Chapter 028"
+   ]
+  ],
+  [
+   "Lena had some doubts about leaving the new gardeners alone for long stretches of time. After all, they had only learned to use the big shears recently, and were still at the stage where they had far more energy than common sense.",
+   [
+    "Lena had some doubts about leaving the new gardeners alone for long stretches of time.",
+    "After all, they had only learned to use the big shears recently, and were still at the stage where they had far more energy than common sense."
+   ]
+  ],
+  [
+   "Vol. 2, fig. 3 etc. are fine. Next.",
+   [
+    "Vol. 2, fig. 3 etc. are fine.",
+    "Next."
+   ]
+  ],
+  [
+   "हिंदी वाक्य। दूसरा वाक्य।",
+   [
+    "हिंदी वाक्य। दूसरा वाक्य।"
+   ]
+  ],
+  [
+   "'Quoted.' Then this.",
+   [
+    "'Quoted.'",
+    "Then this."
+   ]
+  ]
+ ]
+}

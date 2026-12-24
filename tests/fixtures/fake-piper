@@ -1,0 +1,13 @@
+#!/bin/bash
+# A stand-in for Piper in the tests: reads the sentence, makes a quarter
+# second of silence as its sound. FAKE_PIPER_LOG, when set, gets each sentence.
+out=""
+prev=""
+for a in "$@"; do
+    [[ $prev == "--output_file" ]] && out="$a"
+    prev="$a"
+done
+text="$(cat)"
+[[ -n $FAKE_PIPER_ARGS ]] && echo "$*" >> "$FAKE_PIPER_ARGS"
+[[ -n $FAKE_PIPER_LOG ]] && echo "$text" >> "$FAKE_PIPER_LOG"
+ffmpeg -loglevel error -y -f lavfi -i anullsrc=r=22050:cl=mono -t 0.25 "$out"

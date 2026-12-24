@@ -1,0 +1,80 @@
+#!/bin/bash
+# A stand-in for yt-dlp in the tests: no network, and slow on purpose when it
+# "downloads", so a song is played while its file is still growing.
+# FAKE_SONG is the audio file it hands out.
+last="${!#}"
+args=" $* "
+if [[ $args == *" -J "* ]]; then
+    # A playlist link, read whole.
+    if [[ $last == *broken* ]]; then echo "ERROR: [youtube:tab] This playlist does not exist" >&2; exit 1; fi
+    echo '{"title": "Road Mix", "entries": [{"id": "rrr111", "title": "Drive", "uploader": "Night Owl", "duration": 200}, {"id": "rrr222", "title": "Turn", "channel": "Owl", "duration": 180}]}'
+    exit 0
+fi
+if [[ $args == *" --flat-playlist "* && $last == *"list=RD"* ]]; then
+    # A YouTube mix from a song: the song, then six like it (named after it),
+    # one of them heard before in every mix (to be passed over).
+    id="${last#*v=}"; id="${id%%&*}"
+    if [[ $id == *nomix* ]]; then echo "ERROR: [youtube:tab] The playlist does not exist" >&2; exit 1; fi
+    printf '{"id": "%s", "title": "Seed %s", "channel": "Ch", "duration": 3.0}\n' "$id" "$id"
+    for n in 1 2 3 4 5 6; do
+        printf '{"id": "%s-%s", "title": "Like %s %s", "channel": "Ch", "duration": 3.0}\n' "$id" "$n" "$id" "$n"
+    done
+    echo '{"id": "again000", "title": "In Every Mix", "channel": "Ch", "duration": 3.0}'
+    exit 0
+fi
+if [[ $args == *" --flat-playlist "* && $last == ytsearch6:* ]]; then
+    # Matching an import: a result named as what was asked, then another.
+    q="${last#ytsearch6:}"
+    if [[ $q == *offline* ]]; then echo "ERROR: Unable to download API page: network is unreachable" >&2; exit 1; fi
+    printf '{"id": "m%s", "title": "%s (Official Video)", "uploader": "VEVO", "duration": 200}\n' "${#q}" "$q"
+    echo '{"id": "zzz999", "title": "Something Else", "uploader": "Other", "duration": 50}'
+    exit 0
+fi
+if [[ $args == *" --flat-playlist "* ]]; then
+    if [[ $last == *fail* ]]; then echo "ERROR: Unable to download: no network" >&2; exit 1; fi
+    echo '{"id": "aaa111", "title": "First Song", "uploader": "Band", "duration": 3.0}'
+    echo '{"id": "bbb222", "title": "Second Song", "channel": "Other", "duration": 2.5}'
+    exit 0
+fi
+if [[ $args == *" -g "* ]]; then
+    echo "https://example.invalid/stream/${last##*/}.m4a"
+    exit 0
+fi
+if [[ $last == *bad* ]]; then echo "ERROR: [youtube] bad999: Video unavailable" >&2; exit 1; fi
+if [[ $args == *" --extract-audio "* ]]; then
+    # Saving into the library: --paths <folder>, named "<title> [<id>].opus".
+    folder=""
+    prev=""
+    for a in "$@"; do
+        [[ $prev == "--paths" ]] && folder="$a"
+        prev="$a"
+    done
+    id="${last##*=}"
+    id="${id##*/}"
+    out="$folder/First Song [$id].opus"
+    size=$(stat -c %s "$FAKE_SONG")
+    for p in 0 50 100; do
+        echo "SBP|$(( size * p / 100 )).0|$size.0"
+        sleep 0.1
+    done
+    cp "$FAKE_SONG" "$out"
+    echo "SBF|$out"
+    exit 0
+fi
+out=""
+prev=""
+for a in "$@"; do
+    [[ $prev == "-o" ]] && out="$a"
+    prev="$a"
+done
+ext="${FAKE_SONG##*.}"
+out="${out//%(ext)s/$ext}"
+size=$(stat -c %s "$FAKE_SONG")
+echo "SB|$out|$size|NA|$ext"
+: > "$out"
+step=$(( size / 20 + 1 ))
+for ((i = 0; i < size; i += step)); do
+    tail -c +$((i + 1)) "$FAKE_SONG" | head -c $step >> "$out"
+    sleep 0.15
+done
+exit 0

@@ -1,0 +1,31 @@
+#!/bin/bash
+# Puts Songbook on an Omarchy desktop: its bar icon, a floating card, and
+# Super+M. Install the plugin first: omarchy plugin add <this repository>. Backs up what it changes; running it twice changes nothing more.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+stamp=$(date +%s)
+hypr="$HOME/.config/hypr"
+
+# The bar icon comes with the plugin (`omarchy plugin add`); put on the bar.
+if command -v omarchy >/dev/null; then
+  omarchy plugin enable rushi.songbook --section right \
+    || echo "Put it on the bar yourself: omarchy plugin enable rushi.songbook"
+fi
+
+# The floating card, and Super+M.
+add() {    # file, marker, snippet
+  if [ -f "$1" ] && ! grep -q "$2" "$1"; then
+    cp "$1" "$1.bak.$stamp"
+    printf '\n' >> "$1"
+    cat "$3" >> "$1"
+    echo "Added to $1 (backup: $1.bak.$stamp)"
+  fi
+}
+add "$hypr/hyprland.lua" 'o.window("^songbook$"' "$here/omarchy/hyprland-songbook.lua"
+add "$hypr/bindings.lua" '"SUPER + M", "Songbook"' "$here/omarchy/bindings-songbook.lua"
+if command -v hyprctl >/dev/null; then
+  hyprctl reload >/dev/null || true
+  errors=$(hyprctl configerrors 2>/dev/null || true)
+  [ -n "$errors" ] && echo "Hyprland says: $errors"
+fi
+echo "Songbook is on the desktop: Super+M or the bar icon."

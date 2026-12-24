@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "rushi.songbook",
   "name": "Songbook",
-  "version": "3.18.2",
+  "version": "4.0.0",
   "author": "Rushi Sompura",
-  "description": "Music and books for MPD: your folders as queues, world radio, YouTube search and download, audiobooks, and novels read aloud in your own terminal reader.",
   "license": "MIT",
+  "description": "Music, world radio and books in one small card: your folders, YouTube, audiobooks and read-aloud. Needs a one-time build.",
   "homepage": "https://github.com/RushiSompuraWork/Songbook",
   "repository": "https://github.com/RushiSompuraWork/Songbook.git",
   "kinds": [
@@ -16,20 +16,15 @@
   },
   "barWidget": {
     "displayName": "Songbook",
-    "description": "One icon in the bar; a card with your folders, radio, YouTube, audiobooks and books.",
+    "description": "What Songbook plays; a click opens its card",
     "category": "Media",
     "aliases": [
       "songbook",
       "music",
-      "mpd",
-      "player",
-      "queue",
       "radio",
       "youtube",
-      "book",
       "audiobook",
-      "reader",
-      "rmpc"
+      "reader"
     ],
     "allowMultiple": false,
     "defaultSection": "right"

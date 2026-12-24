@@ -1,0 +1,47 @@
+{
+ "about": "The Python Songbook's epub.py on tests/fixtures/sample.epub (made for these tests); the C++ reader must agree. Its chapter 2 file is named Two.xhtml but linked as two.xhtml: the case-blind lookup.",
+ "outline": {
+  "title": "The Made-Up Book",
+  "author": "A. Writer",
+  "nchapters": 3,
+  "chapters": [
+   "Chapter One: Beginnings",
+   "Chapter 2",
+   "Chapter 3"
+  ]
+ },
+ "chapters": [
+  {
+   "index": 0,
+   "title": "x",
+   "blocks": [
+    "x",
+    "Chapter One",
+    "First paragraph, with a soft line break and & an ampersand — a dash ’s apostrophe.",
+    "Second paragraph",
+    "after a break.",
+    "Text in a div with a span",
+    "One item",
+    "Two item",
+    "Zero width and tabs."
+   ]
+  },
+  {
+   "index": 1,
+   "title": "Only paragraph of two.",
+   "blocks": [
+    "Only paragraph of two.",
+    "A quote <here>."
+   ]
+  },
+  {
+   "index": 2,
+   "title": "Three",
+   "blocks": [
+    "Three",
+    "Unbroken word and more.",
+    "keep this"
+   ]
+  }
+ ]
+}

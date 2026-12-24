@@ -1,0 +1,1225 @@
+{
+ "about": "Answers of the Python Songbook's matching.py and import readers.py on these inputs; the C++ port must give the same. Made once from songbook-v2 (engine/store/matching.py, extensions/import/readers.py).",
+ "words": {
+  "Hello": [
+   "hello"
+  ],
+  "Café del Mar (Remastered 2015)": [
+   "cafe",
+   "del",
+   "mar"
+  ],
+  "Song [Official Video] feat. Someone": [],
+  "The Beatles - Let It Be": [
+   "beatles",
+   "let",
+   "it",
+   "be"
+  ],
+  "人間みたいね (humanlike) short lofi arr.": [
+   "人間みたいね",
+   "short",
+   "lofi",
+   "arr"
+  ],
+  "Mötley Crüe – Kickstart My Heart": [
+   "motley",
+   "crue",
+   "kickstart",
+   "my",
+   "heart"
+  ],
+  "  ": [],
+  "Ünïcödé ŠTRÄSSE": [
+   "unicode",
+   "strasse"
+  ],
+  "Run (feat. X) - Live": [
+   "run",
+   "live"
+  ],
+  "Ella_Fitzgerald-Summertime": [
+   "ella_fitzgerald",
+   "summertime"
+  ],
+  "song (Live) [Remix]": [],
+  "Straße der Lieder": [
+   "strasse",
+   "der",
+   "lieder"
+  ],
+  "ਪੰਜਾਬੀ ਗੀਤ": [
+   "ਪ",
+   "ਜ",
+   "ਬ",
+   "ਗ",
+   "ਤ"
+  ],
+  "Song_with_underscores 2024": [
+   "song_with_underscores",
+   "2024"
+  ],
+  "Zoë & Chloé feat. Ana": [
+   "zoe",
+   "chloe"
+  ],
+  "Paper Lantern Hour": [
+   "paper",
+   "lantern",
+   "hour"
+  ],
+  "North Road Home": [
+   "north",
+   "road",
+   "home"
+  ],
+  "Quiet_Harbor-Morning": [
+   "quiet_harbor",
+   "morning"
+  ],
+  "Slow Tide | Full Song": [
+   "slow",
+   "tide"
+  ]
+ },
+ "passed_over": [
+  [
+   "Song Live at Wembley",
+   "Song",
+   true
+  ],
+  [
+   "Song Live",
+   "Song Live",
+   false
+  ],
+  [
+   "Song (Cover)",
+   "Song",
+   true
+  ],
+  [
+   "Song Remix",
+   "Song remix",
+   false
+  ],
+  [
+   "Song",
+   "Song",
+   false
+  ],
+  [
+   "Piano Song",
+   "Song",
+   true
+  ],
+  [
+   "nightcore x",
+   "x",
+   true
+  ]
+ ],
+ "local": [
+  {
+   "content_id": "a",
+   "words": [
+    "adele",
+    "hello"
+   ],
+   "duration": 295
+  },
+  {
+   "content_id": "b",
+   "words": [
+    "hello",
+    "lionel",
+    "richie"
+   ],
+   "duration": 250
+  },
+  {
+   "content_id": "c",
+   "words": [
+    "hello"
+   ],
+   "duration": null
+  }
+ ],
+ "match_local": [
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "a"
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "b"
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "b"
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   null
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   null
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   null
+  ]
+ ],
+ "results": [
+  {
+   "id": "r1",
+   "title": "Adele - Hello (Official Music Video)",
+   "artist": "AdeleVEVO",
+   "duration": 367
+  },
+  {
+   "id": "r2",
+   "title": "Hello (Live at the BBC)",
+   "artist": "Adele",
+   "duration": 300
+  },
+  {
+   "id": "r3",
+   "title": "Adele Hello lyrics",
+   "artist": "Lyrics Channel",
+   "duration": 296
+  },
+  {
+   "id": "r4",
+   "title": "Something else entirely",
+   "artist": "Other",
+   "duration": 296
+  },
+  {
+   "id": "r5",
+   "title": "ハロー",
+   "artist": "JP",
+   "duration": 296
+  }
+ ],
+ "scores": [
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "r1",
+   0.55
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "r2",
+   0.5399999999999999
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "r3",
+   1.0
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "r4",
+   0.15
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "r5",
+   0.15
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "r1",
+   0.425
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "r2",
+   0.024999999999999967
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "r3",
+   0.425
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "r4",
+   -0.175
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "r5",
+   -0.175
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "r1",
+   0.65
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "r2",
+   0.25
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "r3",
+   0.65
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "r4",
+   0.05
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "r5",
+   0.05
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "r1",
+   0.775
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "r2",
+   0.375
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "r3",
+   0.775
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "r4",
+   0.175
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "r5",
+   0.175
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "r1",
+   0.3
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "r2",
+   -0.10000000000000003
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "r3",
+   0.3
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "r4",
+   0.05
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "r5",
+   0.05
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "r1",
+   0.3
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "r2",
+   -0.10000000000000003
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "r3",
+   0.3
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "r4",
+   -0.3
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "r5",
+   -0.3
+  ]
+ ],
+ "judges": [
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "found",
+    "r3",
+    [
+     "r1",
+     "r2",
+     "r4",
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "unsure",
+    "r4",
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   [
+    "r4"
+   ],
+   [
+    "unsure",
+    "r4",
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "unsure",
+    "r1",
+    [
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r3",
+     "r2",
+     "r4",
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   [
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "unsure",
+    "r1",
+    [
+     "r3",
+     "r2",
+     "r4",
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   [
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "unsure",
+    "r1",
+    [
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "found",
+    "r1",
+    [
+     "r3",
+     "r2",
+     "r4",
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   [
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "found",
+    "r1",
+    [
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r3",
+     "r4",
+     "r5",
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   [
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r2"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   [
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r3",
+     "r2",
+     "r4",
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   [
+    "r5",
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r5"
+    ]
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   [
+    "r4"
+   ],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   [],
+   [
+    "none",
+    null,
+    []
+   ]
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   [
+    "r2",
+    "r1"
+   ],
+   [
+    "none",
+    null,
+    [
+     "r2"
+    ]
+   ]
+  ]
+ ],
+ "queries": [
+  [
+   {
+    "title": "Hello",
+    "artist": "Adele",
+    "duration": 296
+   },
+   "Adele Hello"
+  ],
+  [
+   {
+    "title": "Hello",
+    "duration": 251
+   },
+   "Hello"
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Lionel Richie"
+   },
+   "Lionel Richie Hello"
+  ],
+  [
+   {
+    "title": "Hello"
+   },
+   "Hello"
+  ],
+  [
+   {
+    "title": "Goodbye",
+    "artist": "Adele"
+   },
+   "Adele Goodbye"
+  ],
+  [
+   {
+    "title": "Hello",
+    "artist": "Nobody",
+    "duration": 100
+   },
+   "Nobody Hello"
+  ],
+  [
+   {
+    "title": "Song (Remastered)",
+    "artist": "A [B]"
+   },
+   "A Song"
+  ],
+  [
+   {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  ]
+ ],
+ "files": {
+  "lines.txt": {
+   "text": "Adele - Hello\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n\nJust A Title\nArtist – Dash Title\nhttps://youtu.be/abcdefghijk?t=3\n",
+   "read": {
+    "lists": [
+     {
+      "title": "lines",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele"
+       },
+       {
+        "title": "YouTube video",
+        "link": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "id": "dQw4w9WgXcQ"
+       },
+       {
+        "title": "Just A Title"
+       },
+       {
+        "title": "Dash Title",
+        "artist": "Artist"
+       },
+       {
+        "title": "YouTube video",
+        "link": "https://youtu.be/abcdefghijk?t=3",
+        "id": "abcdefghijk"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "list.m3u": {
+   "text": "#EXTM3U\n#EXTINF:296,Adele - Hello\nmusic/hello.mp3\n#EXTINF:-1,Unknown\nhttp://radio.example/stream\nplain/file name.flac\n",
+   "read": {
+    "lists": [
+     {
+      "title": "list",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele",
+        "duration": 296.0
+       },
+       {
+        "title": "Unknown"
+       },
+       {
+        "title": "file name"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "list.pls": {
+   "text": "[playlist]\nFile1=hello.mp3\nTitle1=Adele - Hello\nLength1=296\nFile2=x.mp3\nNumberOfEntries=2\n",
+   "read": {
+    "lists": [
+     {
+      "title": "list",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele",
+        "duration": 296.0
+       },
+       {
+        "title": "x"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "list.xspf": {
+   "text": "<?xml version='1.0'?><playlist><title>Mix</title><trackList><track><title>Hello</title><creator>Adele</creator><duration>296000</duration></track><track><title>Bye &amp; Co</title></track></trackList></playlist>",
+   "read": {
+    "lists": [
+     {
+      "title": "Mix",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele",
+        "duration": 296.0
+       },
+       {
+        "title": "Bye & Co"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "exportify.csv": {
+   "text": "\"Track URI\",\"Track Name\",\"Artist Name(s)\",\"Album Name\",\"Duration (ms)\"\n\"spotify:track:1\",\"Hello\",\"Adele\",\"25\",\"295502\"\n\"spotify:track:2\",\"Let It Be - Remastered 2009\",\"The Beatles\",\"Let It Be\",\"243026\"\n",
+   "read": {
+    "lists": [
+     {
+      "title": "exportify",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele",
+        "album": "25",
+        "duration": 295.502
+       },
+       {
+        "title": "Let It Be - Remastered 2009",
+        "artist": "The Beatles",
+        "album": "Let It Be",
+        "duration": 243.026
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "tunemymusic.csv": {
+   "text": "Track name,Artist name,Album,Playlist name,Type,ISRC\nHello,Adele,25,Morning,Playlist,\nYesterday,The Beatles,Help!,Evening,Playlist,\n",
+   "read": {
+    "lists": [
+     {
+      "title": "Morning",
+      "songs": [
+       {
+        "title": "Hello",
+        "artist": "Adele",
+        "album": "25"
+       }
+      ]
+     },
+     {
+      "title": "Evening",
+      "songs": [
+       {
+        "title": "Yesterday",
+        "artist": "The Beatles",
+        "album": "Help!"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "semi.csv": {
+   "text": "title;artist;duration\nHello;Adele;4:56\nYesterday;Beatles;125\n",
+   "read": {
+    "error": "semi has no title column Songbook knows"
+   }
+  }
+ },
+ "text": {
+  "text": "Adele - Hello\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n\nJust A Title\nArtist – Dash Title\nhttps://youtu.be/abcdefghijk?t=3\n",
+  "read": {
+   "title": "Pasted songs",
+   "songs": [
+    {
+     "title": "Hello",
+     "artist": "Adele"
+    },
+    {
+     "title": "YouTube video",
+     "link": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+     "id": "dQw4w9WgXcQ"
+    },
+    {
+     "title": "Just A Title"
+    },
+    {
+     "title": "Dash Title",
+     "artist": "Artist"
+    },
+    {
+     "title": "YouTube video",
+     "link": "https://youtu.be/abcdefghijk?t=3",
+     "id": "abcdefghijk"
+    }
+   ]
+  }
+ },
+ "words_fixed": {
+  "ਪੰਜਾਬੀ ਗੀਤ": [
+   "ਪੰਜਾਬੀ",
+   "ਗੀਤ"
+  ]
+ }
+}

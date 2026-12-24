@@ -1,0 +1,15 @@
+{
+  "about": "Shared cases and rules of the search.",
+  "aliases": {
+    "lo fi": "lofi", "lo fi hip hop": "lofi", "lofi hip hop": "lofi", "chillhop": "lofi", "chill hop": "lofi",
+    "hiphop": "hip hop", "hip hop rap": "hip hop", "r&b": "rnb", "rhythm and blues": "rnb",
+    "electronica": "electronic", "edm": "electronic dance", "drum and bass": "drum and bass", "dnb": "drum and bass",
+    "classical music": "classical", "soundtrack": "score", "ost": "score", "original soundtrack": "score",
+    "indie rock": "indie", "indie pop": "indie", "alt rock": "alternative", "alternative rock": "alternative"
+  },
+  "notGenres": [
+    "Film & Animation", "Autos & Vehicles", "Music", "Pets & Animals", "Sports", "Travel & Events",
+    "Gaming", "People & Blogs", "Comedy", "Entertainment", "News & Politics", "Howto & Style",
+    "Education", "Science & Technology", "Nonprofits & Activism"
+  ]
+}

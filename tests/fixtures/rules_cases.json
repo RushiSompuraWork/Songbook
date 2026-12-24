@@ -1,0 +1,167 @@
+{
+  "about": "Shared cases and rules of the search.",
+  "songs": [
+    {
+      "path": "Slow/rain.ogg",
+      "folder": "Slow",
+      "name": "rain",
+      "title": "Rain",
+      "genre": "Lo-Fi Hip Hop"
+    },
+    {
+      "path": "Eng/drive.ogg",
+      "folder": "Eng",
+      "name": "drive",
+      "title": "Drive",
+      "artist": "Night-Owl",
+      "genre": "Music"
+    },
+    {
+      "path": "Slow/waltz.ogg",
+      "folder": "Slow",
+      "name": "waltz",
+      "title": "Waltz",
+      "genre": "Classical Music"
+    },
+    {
+      "path": "Slow/Deep/sea.ogg",
+      "folder": "Slow/Deep",
+      "name": "sea",
+      "title": "Sea",
+      "album": "Under_Water"
+    }
+  ],
+  "searches": [
+    {
+      "q": "genre:lofi",
+      "want": [
+        "Slow/rain.ogg"
+      ]
+    },
+    {
+      "q": "genre:classical",
+      "want": [
+        "Slow/waltz.ogg"
+      ]
+    },
+    {
+      "q": "music",
+      "want": []
+    },
+    {
+      "q": "#study #party",
+      "want": [
+        "Slow/rain.ogg",
+        "Eng/drive.ogg"
+      ]
+    },
+    {
+      "q": "#study folder:eng",
+      "want": []
+    },
+    {
+      "q": "folder:slow",
+      "want": [
+        "Slow/rain.ogg",
+        "Slow/waltz.ogg",
+        "Slow/Deep/sea.ogg"
+      ]
+    },
+    {
+      "q": "folder:slow/deep",
+      "want": [
+        "Slow/Deep/sea.ogg"
+      ]
+    },
+    {
+      "q": "folder:deep",
+      "want": []
+    },
+    {
+      "q": "slow rain",
+      "want": [
+        "Slow/rain.ogg"
+      ]
+    },
+    {
+      "q": "night owl",
+      "want": [
+        "Eng/drive.ogg"
+      ]
+    },
+    {
+      "q": "#night_owl",
+      "want": [
+        "Eng/drive.ogg"
+      ]
+    },
+    {
+      "q": "under water",
+      "want": [
+        "Slow/Deep/sea.ogg"
+      ]
+    },
+    {
+      "q": "  RAIN  ",
+      "want": [
+        "Slow/rain.ogg"
+      ]
+    },
+    {
+      "q": "#",
+      "want": []
+    },
+    {
+      "q": "",
+      "want": [
+        "Slow/rain.ogg",
+        "Eng/drive.ogg",
+        "Slow/waltz.ogg",
+        "Slow/Deep/sea.ogg"
+      ]
+    }
+  ],
+  "tags": {
+    "study": [
+      "yt:dQw4w9WgXcQ",
+      "Slow/rain.ogg",
+      "yt:jNQXAC9IVRw"
+    ],
+    "Party": [
+      "Eng/drive.ogg"
+    ],
+    "night owl": [
+      "Eng/drive.ogg",
+      "yt:dQw4w9WgXcQ"
+    ],
+    "empty": []
+  },
+  "lists": [
+    {
+      "name": "study",
+      "songs": [
+        "yt:dQw4w9WgXcQ",
+        "Slow/rain.ogg",
+        "Gone/old.ogg",
+        "yt:jNQXAC9IVRw"
+      ]
+    },
+    {
+      "name": "Party",
+      "songs": [
+        "Eng/drive.ogg"
+      ]
+    },
+    {
+      "name": "night owl",
+      "songs": [
+        "Eng/drive.ogg",
+        "yt:dQw4w9WgXcQ"
+      ]
+    },
+    {
+      "name": "empty",
+      "songs": []
+    }
+  ]
+}
