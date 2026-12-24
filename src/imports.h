@@ -25,6 +25,10 @@ class Imports : public QObject {
     Q_PROPERTY(bool matching READ matching NOTIFY changed)
     Q_PROPERTY(QString waiting READ waiting NOTIFY changed)
     Q_PROPERTY(bool reading READ reading NOTIFY changed)
+    // Songs not on this computer are looked for on YouTube only once the user
+    // switches it on: their artists and titles are sent there.
+    Q_PROPERTY(bool findOnline READ findOnline WRITE setFindOnline NOTIFY changed)
+    Q_PROPERTY(int pendingCount READ pendingCount NOTIFY changed)
     // Songs waiting in the Downloads folder (sent from the phone).
     Q_PROPERTY(int inDownloads READ inDownloads NOTIFY changed)
 
@@ -37,6 +41,9 @@ public:
     QString openName() const;
     QVariantList rows() const { return m_rows; }
     bool matching() const { return m_search != nullptr; }
+    bool findOnline() const { return m_findOnline; }
+    void setFindOnline(bool on);
+    int pendingCount() const;
     // Why matching online has stopped for now (offline, rate-limited); empty when it hasn't.
     QString waiting() const { return m_waiting; }
     // A playlist link being read.
@@ -105,6 +112,7 @@ private:
     QVariantList m_rows;
     QProcess *m_search = nullptr;
     QString m_waiting;
+    bool m_findOnline = false;
     QProcess *m_reading = nullptr;
     QNetworkAccessManager *m_net = nullptr;
     bool m_pageBusy = false;

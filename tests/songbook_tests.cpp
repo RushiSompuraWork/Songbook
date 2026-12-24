@@ -1,3 +1,4 @@
+#include <zip.h>
 #include <QScopeGuard>
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -357,6 +358,31 @@ public slots:
 };
 
 } // namespace
+
+// A test book: its files zipped as an EPUB, once per run.
+static QString fixtureBook(const QString &name) {
+    static QTemporaryDir made;
+    const QString path = made.filePath(name + ".epub");
+    if (QFileInfo::exists(path))
+        return path;
+    const QDir from(QFINDTESTDATA("fixtures/books/" + name));
+    QStringList files;
+    QDirIterator it(from.path(), QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        files << from.relativeFilePath(it.next());
+    std::sort(files.begin(), files.end());
+    if (files.removeAll("mimetype"))
+        files.prepend("mimetype");
+    zip_t *zip = zip_open(QFile::encodeName(path).constData(), ZIP_CREATE, nullptr);
+    for (const QString &file : files) {
+        zip_source_t *source = zip_source_file(zip, QFile::encodeName(from.filePath(file)).constData(), 0, -1);
+        const zip_int64_t at = zip_file_add(zip, file.toUtf8().constData(), source, ZIP_FL_ENC_UTF_8);
+        if (file == "mimetype")
+            zip_set_file_compression(zip, at, ZIP_CM_STORE, 0);
+    }
+    zip_close(zip);
+    return path;
+}
 
 class SongbookTests : public QObject {
     Q_OBJECT
@@ -948,7 +974,7 @@ private slots:
         const QString music = dir.filePath("music"), folder = music + "/Books";
         QVERIFY(QDir().mkpath(folder) && tone(folder + "/Alone.m4a", 1) && tone(folder + "/Made Up.m4a", 1)
                 && tone(folder + "/other name.m4a", 1));
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.epub"), folder + "/Made Up.epub"));
+        QVERIFY(QFile::copy(fixtureBook("sample"), folder + "/Made Up.epub"));
         for (const QString name : {"Made Up.srt", "other name.srt"}) {
             QFile srt(folder + '/' + name);
             QVERIFY(srt.open(QIODevice::WriteOnly));
@@ -1049,6 +1075,7 @@ private slots:
         QVERIFY(q.exec("INSERT INTO imports(import_id, name, source_kind, source_label, created_at_ms) VALUES('i', 'Pasted songs', 'text', 'pasted', 1)"));
         QVERIFY(q.exec("INSERT INTO import_rows(import_id, ordinal, title, artist) VALUES('i', 0, 'Song', 'Band'), ('i', 1, 'Other', 'Band')"));
         Imports imports(&store, dir.path());
+        imports.setFindOnline(true);
         QCOMPARE(imports.entries().first().toMap().value("name").toString(), QString("Band - Song  +1"));
 
         for (const QString id : {"radio:abc", "yt:abc"}) {
@@ -1254,6 +1281,7 @@ private slots:
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open({}, nullptr));
         Imports imports(&store, music, QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        imports.setFindOnline(true);
         Downloads downloads(music, &store, QFINDTESTDATA("fixtures/fake-yt-dlp"));
         QSignalSpy imported(&imports, &Imports::imported), noted(&imports, &Imports::noted), saved(&downloads, &Downloads::finished);
 
@@ -2448,6 +2476,7 @@ private slots:
         QVERIFY(!Indexer::indexFile(db, music.filePath("Adele - Hello.mp3")).isEmpty());
 
         Imports imports(&store, music.path(), QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        imports.setFindOnline(true);
         QSignalSpy imported(&imports, &Imports::imported);
         imports.importAny("Adele - Hello\nNobody - Lost Song\nhttps://youtu.be/dQw4w9WgXcQ\n");
         QCOMPARE(imported.size(), 1);
@@ -2495,6 +2524,7 @@ private slots:
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open());
         Imports imports(&store, dir.path(), QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        imports.setFindOnline(true);
         QSignalSpy imported(&imports, &Imports::imported);
         imports.importAny("offline - song one\noffline - song two");
         imports.openImport(imported.first().at(0).toString());
@@ -2513,7 +2543,7 @@ private slots:
         QFile file(QFINDTESTDATA("fixtures/epub_cases.json"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QJsonObject cases = QJsonDocument::fromJson(file.readAll()).object();
-        const QString book = QFINDTESTDATA("fixtures/sample.epub");
+        const QString book = fixtureBook("sample");
         QString error;
         const Epub::Outline outline = Epub::outline(book, &error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
@@ -2532,7 +2562,7 @@ private slots:
         QVERIFY(!error.isEmpty());
 
         // What the Python reader couldn't open: a part named with %20.
-        const Epub::Chapter spaced = Epub::chapter(QFINDTESTDATA("fixtures/spaces.epub"), 0, &error);
+        const Epub::Chapter spaced = Epub::chapter(fixtureBook("spaces"), 0, &error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(spaced.blocks, QStringList({"Found despite the space."}));
 
@@ -2548,7 +2578,7 @@ private slots:
     void booksOpenWhereTheyWereLeft() {
         QTemporaryDir dir, music;
         QVERIFY(QDir(music.path()).mkpath("Books"));
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.epub"), music.filePath("Books/Made Up.epub")));
+        QVERIFY(QFile::copy(fixtureBook("sample"), music.filePath("Books/Made Up.epub")));
         QVERIFY(write(music.filePath("Books/broken.epub"), "not a book"));
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open());
@@ -3183,6 +3213,7 @@ private slots:
             return "{}";
         };
         Imports imports(&store, dir.filePath("music"), QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        imports.setFindOnline(true);
         imports.setFetchBase(web.address());
         QSignalSpy imported(&imports, &Imports::imported);
         QSignalSpy failed(&imports, &Imports::failed);
@@ -4265,6 +4296,8 @@ private slots:
 
         // A station of the directory's starting is told to it, as it asks;
         // not the user's own address, and not when the user turns it off.
+        QVERIFY(!radio.reportPlays());    // nothing is told until switched on
+        radio.setReportPlays(true);
         radio.reportPlay("radio:Jazz128");
         QTRY_VERIFY(api.asked.filter("/json/url/Jazz128").size() == 1);
         radio.reportPlay("radio:url-1234");
@@ -4394,7 +4427,7 @@ private slots:
     void booksSearchEveryChapterAndKeepBookmarks() {
         QTemporaryDir dir, music;
         QVERIFY(QDir(music.path()).mkpath("Books"));
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.epub"), music.filePath("Books/Made Up.epub")));
+        QVERIFY(QFile::copy(fixtureBook("sample"), music.filePath("Books/Made Up.epub")));
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open());
         Books books(&store, music.path());
@@ -4629,8 +4662,8 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(covers.logo("radio:u-2", "file:///etc/passwd"), QString());
         // A book: an EPUB's cover; a PDF's first page; none for a book without.
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/covered.epub"), dir.filePath("covered.epub")));
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.epub"), dir.filePath("plain.epub")));
+        QVERIFY(QFile::copy(fixtureBook("covered"), dir.filePath("covered.epub")));
+        QVERIFY(QFile::copy(fixtureBook("sample"), dir.filePath("plain.epub")));
         {
             QPdfWriter writer(dir.filePath("green.pdf"));
             QPainter painter(&writer);
@@ -4699,10 +4732,11 @@ private slots:
         Downloads downloads(music.path(), &store, QFINDTESTDATA("fixtures/fake-yt-dlp"));
         engine.rootContext()->setContextProperty("downloads", &downloads);
         Imports imports(&store, music.path(), QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        imports.setFindOnline(true);
         engine.rootContext()->setContextProperty("imports", &imports);
         // The books in their own place, so the music folder lists as before.
         QVERIFY(QDir(dir.path()).mkpath("Books"));
-        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/sample.epub"), dir.filePath("Books/Made Up.epub")));
+        QVERIFY(QFile::copy(fixtureBook("sample"), dir.filePath("Books/Made Up.epub")));
         Books books(&store, dir.path());
         engine.rootContext()->setContextProperty("books", &books);
         Prefs prefs(dir.filePath("songbook.conf"));
@@ -4942,6 +4976,9 @@ private slots:
         };
         QTRY_COMPARE(inGroup("mine"), 1);
         QCOMPARE(headings(), QStringList({"Your music", "YouTube", "SoundCloud"}));    // no radio on the song page
+        QCOMPARE(window->property("onlineAsked").toString(), QString());    // typed, not sent
+        field->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(window->property("onlineAsked").toString(), QString("song 1"));
         QTRY_VERIFY(inGroup("yt") > 0);
         // A pasted link: the list offers to import it, and Enter does.
@@ -4950,6 +4987,7 @@ private slots:
         QCOMPARE(window->property("searchRows").toList().at(1).toMap().value("id").toString(), QString("import"));
         QSignalSpy importTried(&imports, &Imports::failed);
         QSignalSpy importNoted(&imports, &Imports::imported);
+        field->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(importTried.size() + importNoted.size() > 0 || imports.reading(), 5000);
         field->setProperty("text", "song 1");

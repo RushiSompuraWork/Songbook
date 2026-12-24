@@ -780,5 +780,11 @@
   "its address can't be recorded": "its address can't be recorded",
   "nothing came from the station": "nothing came from the station",
   "No browser is playing anything": "No browser is playing anything",
-  "Sends each song’s artist and title to Apple, and to Last.fm with your key": "Sends each song’s artist and title to Apple, and to Last.fm with your key"
+  "Sends each song’s artist and title to Apple, and to Last.fm with your key": "Sends each song’s artist and title to Apple, and to Last.fm with your key",
+  "Press Enter to search online": "Press Enter to search online",
+  "Not looked for on YouTube yet": "Not looked for on YouTube yet",
+  "Find imported songs on YouTube": "Find imported songs on YouTube",
+  "sends the artist and title of songs you don’t have": "sends the artist and title of songs you don’t have",
+  "sends which of its stations you start": "sends which of its stations you start",
+  "Find on YouTube": "Find on YouTube"
 }

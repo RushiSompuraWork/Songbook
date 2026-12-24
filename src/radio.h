@@ -205,7 +205,7 @@ private:
 
     Store *m_store;
     StationCheck *m_check = nullptr;
-    bool m_hideBroken = true, m_hideSlow = false, m_reportPlays = true;
+    bool m_hideBroken = true, m_hideSlow = false, m_reportPlays = false;
     int m_minBitrate = 0;
     QStringList m_neverGenres;
     QList<QVariantMap> m_heard;    // songs kept from the radio: id, title, station, at

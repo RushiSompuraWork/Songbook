@@ -52,12 +52,22 @@ keys, and **Ctrl+,** for settings.
 
 ## What goes online
 
-- At every start: a station list from `radio.cliamp.stream`, and saved and
-  listed stations are tried to see that they work.
-- Only if you switch on genre lookup in Settings (off at first): the artist and
-  title of your songs are sent to Apple, and to Last.fm if you add your own key.
-- As you use it: YouTube and SoundCloud (through yt-dlp), RadioBrowser and the
-  stations you play, lrclib (lyrics), an online dictionary (word meanings) and, if you turn it on, SponsorBlock.
+At every start: a station list from `radio.cliamp.stream`, and saved and listed
+stations are tried to see that they work. Pictures for online songs and station
+logos are fetched when they are shown.
+
+As you use it: YouTube and SoundCloud through yt-dlp (a search is sent when you
+press Enter), RadioBrowser and the stations you play, lrclib (lyrics), an online
+dictionary (word meanings).
+
+Off until you switch it on in Settings:
+
+- genre lookup: your songs' artists and titles go to Apple, and to Last.fm if
+  you add your own key;
+- finding imported songs on YouTube: the artists and titles of songs you don't
+  have;
+- telling RadioBrowser which of its stations you start;
+- cutting ads from downloads (SponsorBlock).
 
 No account, no tracking of its own.
 

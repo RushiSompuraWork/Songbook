@@ -218,6 +218,8 @@ int main(int argc, char *argv[]) {
 
     // Playlists from outside, matched to the user's files, then YouTube.
     Imports imports(stored ? &store : nullptr, library.root());
+    imports.setFindOnline(prefs.value("imports/findOnline", false).toBool());
+    QObject::connect(&imports, &Imports::changed, &prefs, [&prefs, &imports] { prefs.setValue("imports/findOnline", imports.findOnline()); });
     // A trial run never reads the real Downloads folder.
     imports.setDownloadsFolder(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)
                                                  : dataDir + "/Downloads");
@@ -267,13 +269,13 @@ int main(int argc, char *argv[]) {
     radio.setHideSlow(prefs.value("radio/hideSlow", false).toBool());
     radio.setMinBitrate(prefs.value("radio/minBitrate", 0).toInt());
     radio.setNeverGenres(prefs.value("radio/neverGenres").toStringList());
-    radio.setReportPlays(prefs.value("radio/reportPlays", true).toBool());
+    radio.setReportPlays(prefs.value("radio/reportPlaysAllowed", false).toBool());
     QObject::connect(&radio, &Radio::settingsChanged, &prefs, [&prefs, &radio] {
         prefs.setValue("radio/hideBroken", radio.hideBroken());
         prefs.setValue("radio/hideSlow", radio.hideSlow());
         prefs.setValue("radio/minBitrate", radio.minBitrate());
         prefs.setValue("radio/neverGenres", radio.neverGenres());
-        prefs.setValue("radio/reportPlays", radio.reportPlays());
+        prefs.setValue("radio/reportPlaysAllowed", radio.reportPlays());
     });
     // Songbook v1's starred stations come along as favourites, once.
     if (stored && !prefs.value("radio/v1StarsTaken", false).toBool()) {

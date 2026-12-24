@@ -780,5 +780,11 @@
   "its address can't be recorded": "dens adresse kan ikke optages",
   "nothing came from the station": "der kom intet fra stationen",
   "No browser is playing anything": "Ingen browser afspiller noget",
-  "Sends each song’s artist and title to Apple, and to Last.fm with your key": "Sender hver sangs kunstner og titel til Apple, og til Last.fm med din nøgle"
+  "Sends each song’s artist and title to Apple, and to Last.fm with your key": "Sender hver sangs kunstner og titel til Apple, og til Last.fm med din nøgle",
+  "Press Enter to search online": "Tryk Enter for at søge online",
+  "Not looked for on YouTube yet": "Ikke søgt på YouTube endnu",
+  "Find imported songs on YouTube": "Find importerede sange på YouTube",
+  "sends the artist and title of songs you don’t have": "sender kunstner og titel på sange, du ikke har",
+  "sends which of its stations you start": "sender, hvilke af dens stationer du starter",
+  "Find on YouTube": "Find på YouTube"
 }

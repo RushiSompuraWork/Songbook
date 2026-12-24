@@ -375,8 +375,23 @@ void Imports::localPass(const QString &importId) {
     }
 }
 
+void Imports::setFindOnline(bool on) {
+    if (on == m_findOnline)
+        return;
+    m_findOnline = on;
+    emit changed();
+    matchNext();
+}
+
+int Imports::pendingCount() const {
+    int count = 0;
+    for (const QVariant &e : m_entries)
+        count += e.toMap().value("pending").toInt();
+    return count;
+}
+
 void Imports::matchNext() {
-    if (!m_store || m_search || !m_waiting.isEmpty() || !QFileInfo(m_ytdlp).isExecutable())
+    if (!m_findOnline || !m_store || m_search || !m_waiting.isEmpty() || !QFileInfo(m_ytdlp).isExecutable())
         return;
     QSqlQuery q(m_store->db());
     q.exec("SELECT r.ordinal, r.title, r.artist, r.album, r.duration_ms, r.link, r.import_id FROM import_rows r "

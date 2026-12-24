@@ -426,7 +426,9 @@ ApplicationWindow {
             const found = online.results[src]
             if (!online.available)
                 out.push({ kind: "hint", name: qsTr("Online songs need yt-dlp, which isn't installed") })
-            else if (online.searching[src] === true || onlineAsked !== q)
+            else if (onlineAsked !== q)
+                out.push({ kind: "hint", name: qsTr("Press Enter to search online") })
+            else if (online.searching[src] === true)
                 out.push({ kind: "hint", name: qsTr("Looking…") })
             else if (online.errors[src])
                 out.push({ kind: "hint", problem: true, name: qsTr("The search didn't work: %1").arg(online.errors[src]) })
@@ -438,9 +440,8 @@ ApplicationWindow {
         }
         return out
     }
-    // YouTube and SoundCloud, asked once typing pauses (or at once on Enter).
+    // YouTube and SoundCloud, asked on Enter only: nothing half typed is sent.
     function askOnline() {
-        onlineDelay.stop()
         const q = boxText
         if (view !== "search" || viewBeforeSearch === "radio" || q.length < 2 || boxLink || q === onlineAsked)
             return
@@ -448,7 +449,6 @@ ApplicationWindow {
         online.search("yt", q)
         online.search("sc", q)
     }
-    Timer { id: onlineDelay; interval: 900; onTriggered: win.askOnline() }
     // What an action row does.
     function runAction(e) {
         if (e.id === "import") {
@@ -1159,7 +1159,7 @@ ApplicationWindow {
                 win.nameSongs()
                 player.playQueue(imports.playableFrom(list.currentIndex))
             } else {
-                win.say(e.status === "pending" ? qsTr("Still looking for this one") : qsTr("Not found yet"))
+                win.say(e.status !== "pending" ? qsTr("Not found yet") : imports.findOnline ? qsTr("Still looking for this one") : qsTr("Not looked for on YouTube yet"))
             }
         } else if (win.view === "lists") {
             if (e.id === "newlist") {
@@ -2317,7 +2317,6 @@ ApplicationWindow {
                                 list.currentIndex = 0
                             }
                             searchDelay.restart()
-                            onlineDelay.restart()
                         }
                     }
                     // A new query starts the results at the top; the box
@@ -2426,12 +2425,13 @@ ApplicationWindow {
                 readonly property bool station: win.view === "radio" && !radio.searched && radio.open === "" && radio.browse === ""
                 readonly property bool tag: win.view === "tags" && tags.open === "" && tags.available
                 readonly property bool playlists: win.view === "imports" && imports.open === ""
+                readonly property bool finding: win.view === "imports" && imports.open !== "" && !imports.findOnline && imports.pendingCount > 0
                 readonly property bool saveable: win.toSave.length > 0
                 // Recording is shown on every page, so it is never forgotten.
                 readonly property bool recording: typeof recorder !== "undefined" && recorder.recording
                 readonly property bool browser: typeof handoff !== "undefined" && handoff.title !== "" && win.view === "library"
                 readonly property bool playingStation: typeof recorder !== "undefined" && win.view === "radio" && player.live
-                visible: recording || station || tag || playlists || saveable || browser || playingStation
+                visible: recording || station || tag || playlists || finding || saveable || browser || playingStation
                 // What it holds at the right, for the crumb to stop before.
                 readonly property real taken: (addLabel.visible ? addLabel.width + 12 : 0) + (recordLabel.visible ? recordLabel.width + 12 : 0)
                 Text {
@@ -2455,15 +2455,16 @@ ApplicationWindow {
                     anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
                     width: Math.min(implicitWidth, parent.width - 130)
                     elide: Text.ElideRight
-                    visible: addBar.recording || addBar.saveable || addBar.playlists || addBar.tag || addBar.station || addBar.browser
+                    visible: addBar.recording || addBar.finding || addBar.saveable || addBar.playlists || addBar.tag || addBar.station || addBar.browser
                     text: addBar.recording ? qsTr("■ Stop recording (%1 min)").arg(recorder.minutes)
                           : addBar.browser ? qsTr("Continue “%1” here").arg(handoff.title)
+                          : addBar.finding ? qsTr("Find on YouTube")
                           : addBar.saveable ? qsTr("Download all (%1)").arg(win.toSave.length)
                           : addBar.playlists ? qsTr("Import a list…") : addBar.tag ? qsTr("Tag the song playing…") : qsTr("Add a station…")
                     color: addArea.containsMouse ? pal.ink : pal.dim
                     font.pixelSize: 13
                     MouseArea { id: addArea; objectName: "addThing"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open() }
+                                cursorShape: Qt.PointingHandCursor; onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.finding ? imports.findOnline = true : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open() }
                 }
             }
 
@@ -3461,6 +3462,9 @@ ApplicationWindow {
                                   stamp >= 0 && String(prefs.value("downloads/listFolder", false)) === "true",
                                   v => prefs.setValue("downloads/listFolder", v)))
             }
+            if (typeof imports !== "undefined")
+                files.push(toggle(qsTr("Find imported songs on YouTube"), imports.findOnline, v => imports.findOnline = v,
+                                  qsTr("sends the artist and title of songs you don’t have")))
             out.push(...head(qsTr("Files"), files))
             const playing = [secondsRow(qsTr("Back and forward, seconds"), win.jump, v => win.setJump(v), "jumpField")]
             if (typeof comfort !== "undefined") {
@@ -3529,7 +3533,7 @@ ApplicationWindow {
                     said = path !== "" ? qsTr("Saved to %1").arg(path) : qsTr("Couldn't save the stations")
                 }, qsTr("as an M3U"))
             ])).concat(head(qsTr("Privacy"), [
-                toggle(qsTr("Tell RadioBrowser what you play"), radio.reportPlays, v => radio.reportPlays = v)
+                toggle(qsTr("Tell RadioBrowser what you play"), radio.reportPlays, v => radio.reportPlays = v, qsTr("sends which of its stations you start"))
             ]))
         }
         function bookRows() {
