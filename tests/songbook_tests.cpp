@@ -2954,6 +2954,8 @@ private slots:
             QJsonObject{{"trackName", "Paperboat"}, {"artistName", "Mira Sol"}, {"primaryGenreName", "Indie Pop"}}}}}).toJson();
         Genres genres(&store, api.address() + "/search", "IT");
         genres.setPause(0);
+        QVERIFY(!genres.enabled());    // nothing is sent until switched on
+        genres.setEnabled(true);
         QSignalSpy found(&genres, &Genres::found);
         genres.start();
         QCOMPARE(genres.total(), 2);
@@ -2987,6 +2989,7 @@ private slots:
         QVERIFY(q.exec("UPDATE items SET metadata_json = '{}'"));
         Genres offline(&store, "http://127.0.0.1:9/search", "IT");
         offline.setPause(0);
+        offline.setEnabled(true);
         offline.setRest(10);
         offline.start();
         QTRY_VERIFY_WITH_TIMEOUT(!offline.running(), 5000);

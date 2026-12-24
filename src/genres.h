@@ -83,7 +83,7 @@ private:
     QNetworkAccessManager *m_net;
     QList<Song> m_todo;
     QTimer m_pause;
-    bool m_enabled = true, m_busy = false;
+    bool m_enabled = false, m_busy = false;
     int m_done = 0, m_total = 0, m_foundSince = 0;
     int m_failures = 0, m_rest = 30000;    // lookups failed in a row (no network): three, and the round stops
 };

@@ -3485,7 +3485,8 @@ ApplicationWindow {
             out.push(...head(qsTr("Lyrics"), words))
             const tagged = []
             if (typeof genres !== "undefined")
-                tagged.push(toggle(qsTr("Look up genres online (iTunes)"), genres.enabled, v => genres.enabled = v))
+                tagged.push(toggle(qsTr("Look up genres online (iTunes)"), genres.enabled, v => genres.enabled = v,
+                                  qsTr("Sends each song’s artist and title to Apple, and to Last.fm with your key")))
             if (typeof autoTags !== "undefined") {
                 tagged.push(toggle(qsTr("Tag songs by genre"), autoTags.byGenre, v => autoTags.byGenre = v))
                 tagged.push(toggle(qsTr("Tag songs by where they came from"), autoTags.bySource, v => autoTags.bySource = v))

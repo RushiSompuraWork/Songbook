@@ -779,5 +779,6 @@
   "Station": "Station",
   "its address can't be recorded": "its address can't be recorded",
   "nothing came from the station": "nothing came from the station",
-  "No browser is playing anything": "No browser is playing anything"
+  "No browser is playing anything": "No browser is playing anything",
+  "Sends each song’s artist and title to Apple, and to Last.fm with your key": "Sends each song’s artist and title to Apple, and to Last.fm with your key"
 }

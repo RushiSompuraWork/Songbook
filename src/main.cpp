@@ -416,12 +416,13 @@ int main(int argc, char *argv[]) {
     });
 
     // Genres for the user's own songs, looked up on iTunes once the user's library is read
-    // (their files almost never carry one). The user may turn it off.
+    // (their files almost never carry one). It sends their names to Apple, so only
+    // once the user has switched it on.
     Genres genres(stored ? &store : nullptr);
-    genres.setEnabled(prefs.value("music/genres", true).toBool());
+    genres.setEnabled(prefs.value("music/genresAllowed", false).toBool());
     genres.setLastfmKey(prefs.value("music/lastfmKey").toString());
     QObject::connect(&genres, &Genres::changed, &prefs, [&prefs, &genres] {
-        prefs.setValue("music/genres", genres.enabled());
+        prefs.setValue("music/genresAllowed", genres.enabled());
         prefs.setValue("music/lastfmKey", genres.lastfmKey());
     });
     QObject::connect(&genres, &Genres::found, &search, &Search::reload);

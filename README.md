@@ -54,11 +54,10 @@ keys, and **Ctrl+,** for settings.
 
 - At every start: a station list from `radio.cliamp.stream`, and saved and
   listed stations are tried to see that they work.
-- On its own, unless you switch it off in Settings: the artist and title of
-  songs with no genre are sent to Apple to look one up.
+- Only if you switch on genre lookup in Settings (off at first): the artist and
+  title of your songs are sent to Apple, and to Last.fm if you add your own key.
 - As you use it: YouTube and SoundCloud (through yt-dlp), RadioBrowser and the
-  stations you play, lrclib (lyrics), Last.fm (genres, with your own key), an
-  online dictionary (word meanings) and, if you turn it on, SponsorBlock.
+  stations you play, lrclib (lyrics), an online dictionary (word meanings) and, if you turn it on, SponsorBlock.
 
 No account, no tracking of its own.
 
