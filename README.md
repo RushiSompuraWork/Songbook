@@ -65,7 +65,7 @@ Off until you switch it on in Settings:
 - genre lookup: your songs' artists and titles go to Apple, and to Last.fm if
   you add your own key;
 - finding imported songs on YouTube: the artists and titles of songs you don't
-  have;
+  have (or press *Find on YouTube* inside one list, for that list only);
 - telling RadioBrowser which of its stations you start;
 - cutting ads from downloads (SponsorBlock).
 

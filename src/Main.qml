@@ -1159,7 +1159,7 @@ ApplicationWindow {
                 win.nameSongs()
                 player.playQueue(imports.playableFrom(list.currentIndex))
             } else {
-                win.say(e.status !== "pending" ? qsTr("Not found yet") : imports.findOnline ? qsTr("Still looking for this one") : qsTr("Not looked for on YouTube yet"))
+                win.say(e.status !== "pending" ? qsTr("Not found yet") : imports.openSearched ? qsTr("Still looking for this one") : qsTr("Not looked for on YouTube yet"))
             }
         } else if (win.view === "lists") {
             if (e.id === "newlist") {
@@ -2425,7 +2425,7 @@ ApplicationWindow {
                 readonly property bool station: win.view === "radio" && !radio.searched && radio.open === "" && radio.browse === ""
                 readonly property bool tag: win.view === "tags" && tags.open === "" && tags.available
                 readonly property bool playlists: win.view === "imports" && imports.open === ""
-                readonly property bool finding: win.view === "imports" && imports.open !== "" && !imports.findOnline && imports.pendingCount > 0
+                readonly property bool finding: win.view === "imports" && imports.open !== "" && !imports.openSearched && imports.openPending > 0
                 readonly property bool saveable: win.toSave.length > 0
                 // Recording is shown on every page, so it is never forgotten.
                 readonly property bool recording: typeof recorder !== "undefined" && recorder.recording
@@ -2464,7 +2464,7 @@ ApplicationWindow {
                     color: addArea.containsMouse ? pal.ink : pal.dim
                     font.pixelSize: 13
                     MouseArea { id: addArea; objectName: "addThing"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.finding ? imports.findOnline = true : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open() }
+                                cursorShape: Qt.PointingHandCursor; onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.finding ? imports.findOpen() : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open() }
                 }
             }
 
@@ -3464,7 +3464,7 @@ ApplicationWindow {
             }
             if (typeof imports !== "undefined")
                 files.push(toggle(qsTr("Find imported songs on YouTube"), imports.findOnline, v => imports.findOnline = v,
-                                  qsTr("sends the artist and title of songs you don’t have")))
+                                  qsTr("every list, now and later: sends artist and title of songs you don’t have")))
             out.push(...head(qsTr("Files"), files))
             const playing = [secondsRow(qsTr("Back and forward, seconds"), win.jump, v => win.setJump(v), "jumpField")]
             if (typeof comfort !== "undefined") {

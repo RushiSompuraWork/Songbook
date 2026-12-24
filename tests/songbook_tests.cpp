@@ -2519,6 +2519,28 @@ private slots:
         QCOMPARE(imports.entries().size(), 2);
     }
 
+    void findingOneListLeavesTheOthersAlone() {
+        QTemporaryDir dir;
+        Store store(dir.filePath("songbook.sqlite3"));
+        QVERIFY(store.open());
+        Imports imports(&store, dir.path(), QFINDTESTDATA("fixtures/fake-yt-dlp"));
+        QSignalSpy imported(&imports, &Imports::imported);
+        imports.importAny("Nobody - First Song");
+        imports.importAny("Nobody - Second Song");
+        const QString first = imported.at(0).at(0).toString(), second = imported.at(1).at(0).toString();
+        QVERIFY(!imports.matching());
+        imports.openImport(second);
+        imports.findOpen();
+        QTRY_COMPARE(imports.openPending(), 0);
+        QVERIFY(!imports.matching());
+        imports.openImport(first);
+        QCOMPARE(imports.openPending(), 1);
+        QVERIFY(!imports.openSearched());
+        QVERIFY(!imports.findOnline());
+        imports.importAny("Nobody - Third Song");
+        QVERIFY(!imports.matching());
+    }
+
     void importMatchingWaitsWhenOffline() {
         QTemporaryDir dir;
         Store store(dir.filePath("songbook.sqlite3"));

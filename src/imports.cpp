@@ -379,24 +379,42 @@ void Imports::setFindOnline(bool on) {
     if (on == m_findOnline)
         return;
     m_findOnline = on;
+    if (!on)
+        m_asked.clear();
     emit changed();
     matchNext();
 }
 
-int Imports::pendingCount() const {
-    int count = 0;
+int Imports::openPending() const {
     for (const QVariant &e : m_entries)
-        count += e.toMap().value("pending").toInt();
-    return count;
+        if (e.toMap().value("id") == m_open)
+            return e.toMap().value("pending").toInt();
+    return 0;
+}
+
+void Imports::findOpen() {
+    if (m_open.isEmpty())
+        return;
+    if (!m_asked.contains(m_open))
+        m_asked << m_open;
+    m_waiting.clear();
+    emit changed();
+    matchNext();
 }
 
 void Imports::matchNext() {
-    if (!m_findOnline || !m_store || m_search || !m_waiting.isEmpty() || !QFileInfo(m_ytdlp).isExecutable())
+    if ((!m_findOnline && m_asked.isEmpty()) || !m_store || m_search || !m_waiting.isEmpty() || !QFileInfo(m_ytdlp).isExecutable())
         return;
     QSqlQuery q(m_store->db());
-    q.exec("SELECT r.ordinal, r.title, r.artist, r.album, r.duration_ms, r.link, r.import_id FROM import_rows r "
-           "JOIN imports i ON i.import_id = r.import_id WHERE r.status = 'pending' "
-           "ORDER BY i.created_at_ms, r.ordinal LIMIT 1");
+    const QString only = m_findOnline ? QString()
+        : "AND r.import_id IN (" + QStringList(m_asked.size(), "?").join(',') + ") ";
+    q.prepare("SELECT r.ordinal, r.title, r.artist, r.album, r.duration_ms, r.link, r.import_id FROM import_rows r "
+              "JOIN imports i ON i.import_id = r.import_id WHERE r.status = 'pending' " + only +
+              "ORDER BY i.created_at_ms, r.ordinal LIMIT 1");
+    if (!m_findOnline)
+        for (const QString &id : std::as_const(m_asked))
+            q.addBindValue(id);
+    q.exec();
     if (!q.next())
         return;
     const QVariantMap song = songOfRow(q);
