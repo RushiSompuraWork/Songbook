@@ -4711,6 +4711,30 @@ private slots:
         QCOMPARE(songs.at(0).artist, QString("B"));
     }
 
+    // Asleep it asks nothing; woken, as by opening Radio, it reads its lists.
+    void aSleepingRadioReadsItsListsWhenWoken() {
+        QTemporaryDir dir;
+        FakeApi api;
+        api.bodies.insert("/stations", QJsonDocument(QJsonObject{{"stations", QJsonArray{
+            QJsonObject{{"name", "Lofi"}, {"stream", api.address() + "/lofi/stream"}}}}}).toJson());
+        Store store(dir.filePath("songbook.sqlite3"));
+        QVERIFY(store.open());
+        Radio radio(&store, api.address());
+        radio.setAllowLocal(true);
+        radio.sleep();
+        radio.configure(dir.filePath("radios.toml"), dir.filePath("cliamp"), api.address() + "/stations");
+        const auto listed = [&] {
+            for (const QVariant &v : radio.home())
+                if (v.toMap().value("name") == "Lofi" && v.toMap().value("kind") != "header")
+                    return true;
+            return false;
+        };
+        QTest::qWait(200);
+        QVERIFY(!listed());
+        radio.wake();
+        QTRY_VERIFY(listed());
+    }
+
     void radioHomeHasItsSectionsAndChannelsOpenAsSongs() {
         QTemporaryDir dir;
         QVERIFY(tone(dir.filePath("song.opus"), 2));

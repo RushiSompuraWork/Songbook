@@ -166,7 +166,8 @@ void Radio::wake() {
     if (m_awake)
         return;
     m_awake = true;
-    build();    // fetches the lists not read yet, and tries what is shown
+    readFiles();    // fetches the lists not read yet
+    build();        // and tries what is shown
 }
 
 void Radio::refresh() {
