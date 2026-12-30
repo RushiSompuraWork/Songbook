@@ -52,7 +52,7 @@ void Recorder::start(const QString &key, const QString &name) {
         m_file = folder + '/' + base + QDateTime::currentDateTime().toString(" yyyy-MM-dd HH.mm.ss") + ".opus";
         QStringList args{"-hide_banner", "-loglevel", "error"};
         if (!url.isLocalFile())
-            args << "-protocol_whitelist" << "http,https,tcp,tls,crypto,hls" << "-reconnect" << "1" << "-reconnect_streamed" << "1";
+            args << "-protocol_whitelist" << "http,https,httpproxy,tcp,tls,crypto,hls" << "-reconnect" << "1" << "-reconnect_streamed" << "1";
         args << "-i" << (url.isLocalFile() ? url.toLocalFile() : url.toString()) << "-vn" << "-c:a" << "libopus" << "-b:a" << "160k"
              << "-t" << "10800" << "-n" << m_file;
         m_process.start(m_ffmpeg, args);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "kokoro.h"
+
 #include <QHash>
 #include <QObject>
 #include <QVariantList>
@@ -26,6 +28,8 @@ class Voices : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY changed)
     // key -> percent, while it downloads
     Q_PROPERTY(QVariantMap downloading READ downloading NOTIFY changed)
+    // The Kokoro packs on offer: key ("kokoro-full"), sizeMb, installed
+    Q_PROPERTY(QVariantList packs READ packs NOTIFY changed)
 
 public:
     Voices(const QString &voicesDir, const QString &repo = QStringLiteral("https://huggingface.co/rhasspy/piper-voices/resolve/main/"),
@@ -50,6 +54,10 @@ public:
     // Whether this Piper can speak a voice, from its settings file.
     static bool speakable(const QByteArray &settings);
 
+    // download() and remove() take a pack's key as they take a voice's.
+    QVariantList packs() const;
+    void setKokoro(const Kokoro::Source &source) { m_kokoro = source; }
+
 signals:
     void changed();
     // A voice arrived (its model path), or couldn't (why).
@@ -60,6 +68,8 @@ private:
     void readCatalogue(const QByteArray &data);
     QString modelsDir() const { return m_dir + "/models"; }
     void finishFailed(const QString &key, const QString &why);
+    // Kokoro: fetch a checked archive, unpack it, put its folder at `to`.
+    void getPieces(const QString &key, QList<std::pair<Kokoro::Piece, QString>> pieces, qint64 done, qint64 whole);
 
     QString m_dir, m_repo, m_filter, m_error;
     QNetworkAccessManager *m_net;
@@ -75,4 +85,5 @@ private:
     std::unique_ptr<QAudioOutput> m_output;
     std::unique_ptr<QMediaPlayer> m_player;
     bool m_muted = false;
+    Kokoro::Source m_kokoro = Kokoro::official();
 };

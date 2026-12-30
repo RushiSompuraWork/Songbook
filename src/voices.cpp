@@ -13,6 +13,7 @@
 #include <QMediaPlayer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QProcess>
 #include <QSaveFile>
 
 namespace {
@@ -140,7 +141,113 @@ void Voices::finishFailed(const QString &key, const QString &why) {
     emit failed(key, why);
 }
 
+QVariantList Voices::packs() const {
+    QVariantList out;
+    if (m_kokoro.engine.url.isEmpty())
+        return out;
+    const bool engine = QFileInfo(Kokoro::engineProgram(m_dir)).isExecutable();
+    QVariantList speakers;    // to be heard before a pack is downloaded
+    for (const auto &[speaker, accent] : Kokoro::speakers())
+        speakers << QVariantMap{{"speaker", speaker}, {"name", Kokoro::nameOf(speaker)}, {"info", accent}};
+    for (const Kokoro::Pack &p : m_kokoro.packs)
+        out << QVariantMap{{"key", "kokoro-" + p.key},
+                           {"speakers", speakers},
+                           {"small", p.key == "small"},
+                           {"sizeMb", qRound((p.piece.bytes + (engine ? 0 : m_kokoro.engine.bytes)) / 1e6)},
+                           {"installed", engine && QFileInfo::exists(m_dir + "/kokoro/" + p.key + '/' + p.model)}};
+    return out;
+}
+
+void Voices::getPieces(const QString &key, QList<std::pair<Kokoro::Piece, QString>> pieces, qint64 done, qint64 whole) {
+    if (pieces.isEmpty()) {
+        m_downloading.remove(key);
+        emit changed();
+        emit downloaded(key, "kokoro:" + key.section('-', 1) + ":af_bella");
+        return;
+    }
+    const auto [piece, to] = pieces.takeFirst();
+    const QString stage = m_dir + "/kokoro/.coming-" + key;
+    QDir(stage).removeRecursively();
+    QDir().mkpath(stage + "/out");
+    auto *archive = new QFile(stage + "/archive.tar.bz2", this);
+    const auto fail = [this, key, stage](const QString &why) {
+        QDir(stage).removeRecursively();
+        finishFailed(key, why);
+    };
+    if (!archive->open(QIODevice::WriteOnly)) {
+        archive->deleteLater();
+        return fail(tr("Can't write %1").arg(stage));
+    }
+    auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
+    auto got = std::make_shared<qint64>(0);
+    QNetworkReply *reply = m_net->get(requestFor(piece.url));
+    reply->setReadBufferSize(1024 * 1024);
+    const auto take = [reply, archive, hash, got, most = piece.bytes + 1024 * 1024] {
+        const QByteArray chunk = reply->readAll();
+        if ((*got += chunk.size()) > most)
+            return reply->abort();
+        hash->addData(chunk);
+        archive->write(chunk);
+    };
+    connect(reply, &QNetworkReply::readyRead, this, take);
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, key, done, whole](qint64 now, qint64) {
+        const int percent = int(qMin<qint64>(99, (done + now) * 100 / qMax<qint64>(1, whole)));
+        if (m_downloading.contains(key) && m_downloading.value(key).toInt() != percent) {
+            m_downloading.insert(key, percent);
+            emit changed();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, archive, hash, take, fail, piece = piece, to = to, pieces, key, stage, done, whole] {
+        reply->deleteLater();
+        archive->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return fail(reply->errorString());
+        take();
+        archive->close();
+        if (hash->result().toHex() != piece.sha256)
+            return fail(tr("The download came damaged; nothing was kept"));
+        // Checked: unpack beside the voices, then move its one folder into place.
+        auto *tar = new QProcess(this);
+        const auto unpacked = [this, tar, fail, piece, to, pieces, key, stage, done, whole](bool ok) {
+            tar->deleteLater();
+            const QStringList inside = QDir(stage + "/out").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+            QDir(to).removeRecursively();
+            if (!ok || inside.size() != 1 || !QDir().rename(stage + "/out/" + inside.first(), to))
+                return fail(tr("Couldn't unpack the download"));
+            QDir(stage).removeRecursively();
+            getPieces(key, pieces, done + piece.bytes, whole);
+        };
+        connect(tar, &QProcess::finished, this, [unpacked](int code, QProcess::ExitStatus status) {
+            unpacked(status == QProcess::NormalExit && code == 0);
+        });
+        connect(tar, &QProcess::errorOccurred, this, [unpacked](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                unpacked(false);
+        });
+        tar->start("tar", {"-xjf", stage + "/archive.tar.bz2", "-C", stage + "/out", "--no-same-owner"});
+    });
+}
+
 void Voices::download(const QString &key) {
+    for (const Kokoro::Pack &p : m_kokoro.packs) {
+        if (key != "kokoro-" + p.key)
+            continue;
+        if (m_downloading.contains(key) || m_kokoro.engine.url.isEmpty())
+            return;
+        // The engine comes with the first pack. One download at a time uses it.
+        QList<std::pair<Kokoro::Piece, QString>> pieces;
+        qint64 whole = p.piece.bytes;
+        if (!QFileInfo(Kokoro::engineProgram(m_dir)).isExecutable()) {
+            pieces.append({m_kokoro.engine, m_dir + "/kokoro/engine"});
+            whole += m_kokoro.engine.bytes;
+        }
+        pieces.append({p.piece, m_dir + "/kokoro/" + p.key});
+        m_downloading.insert(key, 0);
+        emit changed();
+        getPieces(key, pieces, 0, whole);
+        return;
+    }
     const auto it = std::find_if(m_voices.begin(), m_voices.end(), [&](const Voice &v) { return v.key == key; });
     if (it == m_voices.end() || m_downloading.contains(key))
         return;
@@ -214,6 +321,21 @@ void Voices::download(const QString &key) {
 }
 
 bool Voices::remove(const QString &key) {
+    for (const Kokoro::Pack &p : m_kokoro.packs) {
+        if (key != "kokoro-" + p.key)
+            continue;
+        const QString dir = m_dir + "/kokoro/" + p.key;
+        if (!QDir(dir).exists() || !QDir(dir).removeRecursively())
+            return false;
+        // With the last pack, the engine goes too.
+        bool left = false;
+        for (const Kokoro::Pack &other : m_kokoro.packs)
+            left = left || QDir(m_dir + "/kokoro/" + other.key).exists();
+        if (!left)
+            QDir(m_dir + "/kokoro").removeRecursively();
+        emit changed();
+        return true;
+    }
     const QString model = modelsDir() + '/' + key + ".onnx";
     if (key.contains('/') || !QFileInfo::exists(model))
         return false;
@@ -230,17 +352,25 @@ void Voices::setMuted(bool muted) {
 }
 
 void Voices::sample(const QString &key) {
-    const auto it = std::find_if(m_voices.begin(), m_voices.end(), [&](const Voice &v) { return v.key == key; });
-    if (it == m_voices.end())
-        return;
-    // Each voice keeps a short clip beside its model.
-    const QString clip = it->onnx.section('/', 0, -2) + "/samples/speaker_0.mp3";
+    QUrl clip;
+    if (key.startsWith("kokoro:")) {    // Kokoro's come with Songbook
+        const QString file = ":/voice-samples/" + key.mid(7) + ".ogg";
+        if (!QFile::exists(file))
+            return;
+        clip = QUrl("qrc" + file);
+    } else {
+        const auto it = std::find_if(m_voices.begin(), m_voices.end(), [&](const Voice &v) { return v.key == key; });
+        if (it == m_voices.end())
+            return;
+        // Each voice keeps a short clip beside its model.
+        clip = QUrl(m_repo + it->onnx.section('/', 0, -2) + "/samples/speaker_0.mp3");
+    }
     if (!m_player) {
         m_output = std::make_unique<QAudioOutput>();
         m_output->setMuted(m_muted);
         m_player = std::make_unique<QMediaPlayer>();
         m_player->setAudioOutput(m_output.get());
     }
-    m_player->setSource(QUrl(m_repo + clip));
+    m_player->setSource(clip);
     m_player->play();
 }

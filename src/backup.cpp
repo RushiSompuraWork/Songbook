@@ -28,7 +28,7 @@ QVariant orNull(const QSqlQuery &q, int i) {
 // a station; anything else in a backup is dropped.
 bool knownId(const QString &id) {
     static const QRegularExpression known(
-        "^(sha256:[0-9a-f]{64}|yt:[-\\w]{6,20}|sc:[-\\w./:]{1,200}|radio:[^\\s]{1,300})$");
+        "^(sha256:[0-9a-f]{64}|yt:[-\\w]{6,20}|sc:[0-9]{1,20}|radio:[^\\s]{1,300})$");
     return known.match(id).hasMatch();
 }
 

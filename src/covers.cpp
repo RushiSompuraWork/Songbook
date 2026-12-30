@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QBuffer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPdfDocument>
@@ -64,12 +65,29 @@ QString Covers::cacheFile(const QString &key) const {
     return m_dir + '/' + QCryptographicHash::hash(what.toUtf8(), QCryptographicHash::Sha1).toHex() + ".jpg";
 }
 
+// What a picture really is, whatever its name says. Only plain picture types
+// are decoded: Qt would otherwise hand an SVG or a PDF, fetched or found in a
+// book, to its own readers.
+static bool plainPicture(QImageReader &reader) {
+    reader.setDecideFormatFromContent(true);
+    static const QList<QByteArray> plain{"png", "jpeg", "gif", "webp", "bmp", "ico"};
+    return plain.contains(reader.format()) && reader.canRead();
+}
+
+static QImage decoded(QByteArray data) {
+    QBuffer buffer(&data);
+    QImageReader reader(&buffer);
+    return buffer.open(QIODevice::ReadOnly) && plainPicture(reader) ? reader.read() : QImage();
+}
+
 QString Covers::folderPicture(const QString &folder) const {
     // The names people and taggers give a folder's picture.
     const QStringList names{"cover", "folder", "front", "album", "albumart"};
     for (const QFileInfo &info : QDir(folder).entryInfoList({"*.jpg", "*.jpeg", "*.png", "*.webp"}, QDir::Files | QDir::Readable))
-        if (names.contains(info.completeBaseName().toLower()) && QImageReader(info.filePath()).canRead())
-            return info.filePath();    // only one that opens: a broken file shows the drawn picture
+    {
+        QImageReader reader(info.filePath());
+        if (names.contains(info.completeBaseName().toLower()) && plainPicture(reader))            return info.filePath();    // only one that opens: a broken file shows the drawn picture
+    }
     return {};
 }
 
@@ -194,10 +212,9 @@ void Covers::fetchPicture(const QString &key, const QUrl &url, bool logo, int ho
                 if (next.scheme() == "https" || next.scheme() == "http")
                     return fetchPicture(key, next, logo, hops + 1);
             }
-            QImage image;
             const bool fetched = reply->error() == QNetworkReply::NoError;
-            if (fetched && image.loadFromData(reply->read(1024 * 1024))
-                && image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(out, "JPG", 85)) {
+            const QImage image = fetched ? decoded(reply->read(1024 * 1024)) : QImage();
+            if (!image.isNull() && image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(out, "JPG", 85)) {
                 found(key, out);
                 return;
             }
@@ -257,7 +274,7 @@ void Covers::pump() {
         if (suffix == "epub" || suffix == "pdf") {
             QImage image;
             if (suffix == "epub") {
-                image.loadFromData(Epub::cover(key));
+                image = decoded(Epub::cover(key));
             } else {
                 QPdfDocument pdf;
                 if (pdf.load(key) == QPdfDocument::Error::None && pdf.pageCount() > 0) {

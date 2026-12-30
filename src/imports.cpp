@@ -223,6 +223,8 @@ void Imports::refresh(const QString &id) {
             continue;
         m_refreshing = id;
         importLink(link);
+        if (!m_reading && !m_pageBusy)    // it failed before it began
+            m_refreshing.clear();
         return;
     }
 }
@@ -552,9 +554,10 @@ void Imports::importPage(const QUrl &link) {
     if (host == "spotify.link" || host == "link.deezer.com" || host == "deezer.page.link") {
         fetch(link, [this](const QByteArray &, const QUrl &landed, const QString &error) {
             m_pageBusy = false;
+            emit changed();
             if (!error.isEmpty() || landed.host() == "spotify.link" || landed.host().endsWith("deezer.page.link")
                 || landed.host() == "link.deezer.com")
-                return emit failed(tr("Couldn't follow that short link: %1").arg(error.isEmpty() ? tr("it led nowhere known") : error));
+                return m_refreshing.clear(), emit failed(tr("Couldn't follow that short link: %1").arg(error.isEmpty() ? tr("it led nowhere known") : error));
             importPage(landed);
         });
         return;
@@ -628,6 +631,8 @@ void Imports::importPage(const QUrl &link) {
             const QVariantMap list = why.isEmpty() ? Readers::listenbrainzPlaylist(QJsonDocument::fromJson(body).object(), &why) : QVariantMap();
             pageRead(link, list, why);
         });
+    } else {    // a short link that led somewhere else
+        pageRead(link, {}, tr("it led nowhere known"));
     }
 }
 
@@ -740,6 +745,15 @@ void Imports::closeImport() {
 
 void Imports::remove(const QString &id) {
     QSqlQuery q(m_store->db());
+    m_gone.clear();
+    m_goneRows.clear();
+    for (const auto &[table, kept] : {std::pair{"imports", &m_gone}, std::pair{"import_rows", &m_goneRows}}) {
+        q.prepare(QString("SELECT * FROM %1 WHERE import_id = ?").arg(table));
+        q.addBindValue(id);
+        q.exec();
+        while (q.next())
+            kept->append(q.record());
+    }
     q.prepare("DELETE FROM import_rows WHERE import_id = ?");
     q.addBindValue(id);
     q.exec();
@@ -748,6 +762,28 @@ void Imports::remove(const QString &id) {
     q.exec();
     if (m_open == id)
         m_open.clear();
+    reload();
+}
+
+void Imports::undo() {
+    const auto put = [this](const char *table, const QList<QSqlRecord> &records) {
+        for (const QSqlRecord &record : records) {
+            QStringList names, marks;
+            for (int i = 0; i < record.count(); ++i) {
+                names << record.fieldName(i);
+                marks << "?";
+            }
+            QSqlQuery q(m_store->db());
+            q.prepare(QString("INSERT INTO %1 (%2) VALUES (%3)").arg(table, names.join(", "), marks.join(", ")));
+            for (int i = 0; i < record.count(); ++i)
+                q.addBindValue(record.value(i));
+            q.exec();
+        }
+    };
+    put("imports", m_gone);
+    put("import_rows", m_goneRows);
+    m_gone.clear();
+    m_goneRows.clear();
     reload();
 }
 

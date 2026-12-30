@@ -158,8 +158,15 @@ void Radio::readFiles() {
     m_sources = kept;
     // A source not read yet is read now; one read already keeps its list.
     for (const Source &src : kept)
-        if (src.stations.isEmpty() && !src.loading && src.error.isEmpty())
+        if (m_awake && src.stations.isEmpty() && !src.loading && src.error.isEmpty())
             fetchSource(src.name, src.url);
+}
+
+void Radio::wake() {
+    if (m_awake)
+        return;
+    m_awake = true;
+    build();    // fetches the lists not read yet, and tries what is shown
 }
 
 void Radio::refresh() {
@@ -170,26 +177,49 @@ void Radio::refresh() {
     build();
 }
 
+// A list names its own addresses, so each one, and each place it redirects
+// to, has to be on the public internet before it is asked.
+void Radio::fetchPublic(const QUrl &url, std::function<void(const QByteArray &, const QString &)> done, int hops) {
+    const auto go = [this, url, done, hops](bool allowed) {
+        if (!allowed || (url.scheme() != "http" && url.scheme() != "https"))
+            return done(QByteArray(), tr("its address isn't on the public internet"));
+        QNetworkRequest request = requestFor(url);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        QNetworkReply *reply = m_net->get(request);
+        NetGuard::cap(reply);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, done, hops] {
+            reply->deleteLater();
+            const QString to = QString::fromUtf8(reply->rawHeader("Location"));
+            if (!to.isEmpty() && hops < 5)
+                return fetchPublic(url.resolved(QUrl(to)), done, hops + 1);
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error() != QNetworkReply::NoError || status >= 300)
+                return done(QByteArray(), reply->errorString());
+            done(reply->readAll(), QString());
+        });
+    };
+    if (m_allowLocal)
+        return go(true);
+    NetGuard::whenPublic(url, this, go);
+}
+
 void Radio::fetchSource(const QString &name, const QString &url) {
     auto it = std::find_if(m_sources.begin(), m_sources.end(), [&](const Source &s) { return s.url == url; });
     if (it == m_sources.end())
         return;
     it->loading = true;
-    QNetworkReply *reply = m_net->get(requestFor(QUrl(url)));
-    NetGuard::cap(reply);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url, name] {
-        reply->deleteLater();
+    fetchPublic(QUrl(url), [this, url, name](const QByteArray &body, const QString &why) {
         auto it = std::find_if(m_sources.begin(), m_sources.end(), [&](const Source &s) { return s.url == url; });
         if (it == m_sources.end())
             return;
         it->loading = false;
-        if (reply->error() != QNetworkReply::NoError) {
-            it->error = reply->errorString();
+        if (!why.isEmpty()) {
+            it->error = why;
             build();
             return;
         }
         it->stations.clear();
-        for (const StationList::Listed &l : StationList::parse(reply->readAll())) {
+        for (const StationList::Listed &l : StationList::parse(body)) {
             QVariantMap s{{"name", l.name}, {"url", l.url}, {"genre", l.genre}, {"tracks", l.tracks},
                           {"tracksUrl", l.tracksUrl}, {"key", keyOf(l.url)}};
             m_stations.insert(s.value("key").toString(), s);
@@ -462,18 +492,15 @@ void Radio::openChannel(const QString &key) {
     live.insert("source", tr("live"));
     m_channel = {live};
     emit changed();
-    QNetworkReply *reply = m_net->get(requestFor(QUrl(tracksUrl)));
-    NetGuard::cap(reply);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, key] {
-        reply->deleteLater();
+    fetchPublic(QUrl(tracksUrl), [this, key](const QByteArray &body, const QString &why) {
         if (m_open != key)
             return;
-        if (reply->error() != QNetworkReply::NoError) {
-            m_channel << hint(tr("Couldn't load its songs: %1").arg(reply->errorString()), true);
+        if (!why.isEmpty()) {
+            m_channel << hint(tr("Couldn't load its songs: %1").arg(why), true);
             emit changed();
             return;
         }
-        for (const StationList::Track &t : StationList::tracks(reply->readAll())) {
+        for (const StationList::Track &t : StationList::tracks(body)) {
             const QString song = keyOf(t.url, "web:");
             m_stations.insert(song, QVariantMap{{"name", t.title}, {"creator", t.artist}, {"url", t.url}, {"song", true}});
             m_channel << QVariantMap{{"kind", "song"}, {"name", t.title}, {"path", song}, {"contentId", song},
@@ -802,7 +829,7 @@ QVariantList Radio::ranked(const QVariantList &rows) const {
 }
 
 void Radio::checkRows(const QVariantList &rows) {
-    if (!m_check)
+    if (!m_check || !m_awake)
         return;
     QList<QPair<QString, QUrl>> stations;
     for (const QVariant &v : rows) {
@@ -815,6 +842,8 @@ void Radio::checkRows(const QVariantList &rows) {
 }
 
 void Radio::resolve(const QString &key, std::function<void(const QUrl &, const QString &)> done) {
+    if (!m_stations.contains(key))
+        wake();    // one from a list not read yet
     const QUrl stream = streamOf(key);
     if (stream.isEmpty())
         return done({}, tr("This station's address isn't known any more"));

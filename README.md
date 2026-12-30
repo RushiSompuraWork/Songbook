@@ -52,9 +52,13 @@ keys, and **Ctrl+,** for settings.
 
 ## What goes online
 
-At every start: a station list from `radio.cliamp.stream`, and saved and listed
-stations are tried to see that they work. Pictures for online songs and station
-logos are fetched when they are shown.
+Nothing is asked before you use it. The first time Radio is opened, a station
+list is fetched from `radio.cliamp.stream`, and saved and listed stations are
+tried to see that they work. Pictures for online songs and station logos are
+fetched when they are shown.
+
+With a proxy of your own set, Songbook can't check that stations and links
+don't lead to devices on your home network; Settings › General says so.
 
 As you use it: YouTube and SoundCloud through yt-dlp (a search is sent when you
 press Enter), RadioBrowser and the stations you play, lrclib (lyrics), an online
@@ -67,9 +71,22 @@ Off until you switch it on in Settings:
 - finding imported songs on YouTube: the artists and titles of songs you don't
   have (or press *Find on YouTube* inside one list, for that list only);
 - telling RadioBrowser which of its stations you start;
+- AI control: an assistant you connect sees the names in your library;
 - cutting ads from downloads (SponsorBlock).
 
 No account, no tracking of its own.
+
+## Add-ons
+
+An add-on is a small script that adds a page of sound from a website. Songbook
+comes with none. You can write one (see
+[making add-ons](docs/making-addons.md)) or add one from a link in Settings; it
+stays off until you switch it on, and may only ask the websites it names.
+
+## Your content
+
+Songbook comes with no music, books or stations of its own. Use it only for
+content you have the right to use.
 
 ## Remove
 

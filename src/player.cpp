@@ -1,5 +1,8 @@
 #include "player.h"
+#include "stationtitles.h"
 
+#include <QTime>
+#include <QLocale>
 #include <QDateTime>
 #include <QTimer>
 
@@ -22,7 +25,8 @@ namespace {
 
 // Songs and stations not on disk: found through the resolver.
 bool isOnline(const QString &path) {
-    return path.startsWith("yt:") || path.startsWith("sc:") || path.startsWith("radio:") || path.startsWith("web:");
+    return path.startsWith("yt:") || path.startsWith("sc:") || path.startsWith("radio:") || path.startsWith("web:")
+        || path.startsWith("ext:");
 }
 
 } // namespace
@@ -73,6 +77,7 @@ void Player::keepPlace() {
 }
 
 Player::Player(QObject *parent) : QObject(parent) {}
+
 
 QString Player::kindOf(const QString &path) const {
     if (path.startsWith("radio:"))
@@ -257,11 +262,10 @@ void Player::ensurePlayer() {
     });
     // A station says what it plays now, in its stream's title.
     connect(m_player.get(), &QMediaPlayer::metaDataChanged, this, [this] {
+        // (Qt's player says nothing of a station's later songs; see StationTitles.)
         const QString now = m_player->metaData().stringValue(QMediaMetaData::Title).simplified();
-        if (now != m_streamTitle) {
-            m_streamTitle = now;
-            emit songChanged();
-        }
+        if (!now.isEmpty())
+            stationSays(now);
     });
     connect(m_player.get(), &QMediaPlayer::durationChanged, this, [this](qint64 ms) {
         if (m_clearing)
@@ -325,10 +329,17 @@ void Player::load(int index, qint64 startAt, bool counted) {
     const QString path = m_queue.at(index);
     const bool restored = path == std::exchange(m_restored, QString());
     m_loadedPath.clear();    // nothing of the old song is kept as the new one's
-    if (startAt == 0 && m_getPlace && isFile(path))
+    if (startAt == 0 && m_getPlace && (isFile(path)))
         startAt = m_getPlace(path);
     m_index = index;
     m_streamTitle.clear();
+    m_stationSilent = false;
+    if (m_stationTitles)
+        m_stationTitles->stop();
+    if (path != m_songsOf) {    // another station, or a song
+        m_songsOf = path;
+        m_stationSongs.clear();
+    }
     m_loaded = true;
     m_position = startAt;
     m_keptAt = startAt;
@@ -378,6 +389,19 @@ void Player::play(const QUrl &url, qint64 startAt) {
     }
     refreshLevel();
     applyVolume();
+    // A station's song names, asked for beside the sound.
+    if (live()) {
+        if (!m_stationTitles) {
+            m_stationTitles = new StationTitles(this);
+            m_stationTitles->setWanted([this] { return live() && playing(); });
+            connect(m_stationTitles, &StationTitles::title, this, &Player::stationSays);
+            connect(m_stationTitles, &StationTitles::silent, this, [this] {
+                m_stationSilent = true;
+                emit songChanged();
+            });
+        }
+        m_stationTitles->start(url);
+    }
     m_seekWhenLoaded = startAt;
     setConnecting(true);
     m_player->setSource(url);
@@ -559,6 +583,24 @@ void Player::refreshLevel() {
         applyVolume();
     }
 }
+
+void Player::stationSays(const QString &title) {
+    if (title == m_streamTitle || !live())
+        return;
+    m_streamTitle = title;
+    noteStationSong(title);
+    emit songChanged();
+}
+
+void Player::noteStationSong(const QString &title) {
+    if (title.isEmpty() || !live() || (!m_stationSongs.isEmpty() && m_stationSongs.first().toMap().value("title") == title))
+        return;
+    m_stationSongs.prepend(QVariantMap{{"title", title}, {"at", QLocale().toString(QTime::currentTime(), QLocale::ShortFormat)}});
+    if (m_stationSongs.size() > 30)
+        m_stationSongs.removeLast();
+    emit songChanged();
+}
+
 
 void Player::next() {
     if (!active())

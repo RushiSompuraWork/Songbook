@@ -273,9 +273,19 @@ bool StationCheck::isPublic(const QHostAddress &address) {
                 return false;
         return true;
     }
+    // A v4 address carried inside (NAT64, how v6-only networks reach v4) is
+    // as public as that address.
+    if (address.isInSubnet(QHostAddress("64:ff9b::"), 96)) {
+        const Q_IPV6ADDR raw = address.toIPv6Address();
+        return isPublic(QHostAddress(quint32(raw[12]) << 24 | quint32(raw[13]) << 16 | quint32(raw[14]) << 8 | raw[15]));
+    }
+    // Otherwise only global addresses, less those that tunnel to another
+    // (Teredo, 6to4) or are for documentation.
+    if (!address.isInSubnet(QHostAddress("2000::"), 3))
+        return false;
     static const QList<QPair<QHostAddress, int>> closed6{
-        {QHostAddress("::"), 128}, {QHostAddress("fc00::"), 7}, {QHostAddress("fe80::"), 10},
-        {QHostAddress("ff00::"), 8}, {QHostAddress("2001:db8::"), 32}};
+        {QHostAddress("2001::"), 32}, {QHostAddress("2001:db8::"), 32},
+        {QHostAddress("2002::"), 16}, {QHostAddress("3fff::"), 20}};
     for (const auto &[net, bits] : closed6)
         if (address.isInSubnet(net, bits))
             return false;

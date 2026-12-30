@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSqlRecord>
 #include <QUrl>
 
 #include <functional>
@@ -64,6 +65,7 @@ public:
     Q_INVOKABLE void openImport(const QString &id);
     Q_INVOKABLE void closeImport();
     Q_INVOKABLE void remove(const QString &id);
+    Q_INVOKABLE void undo();    // the last one removed
     // The open import's found songs from row `index` on: files and online keys.
     Q_INVOKABLE QStringList playableFrom(int index) const;
     // Go on matching online (after being offline).
@@ -129,4 +131,5 @@ public:
     void setFetchBase(const QString &base) { m_fetchBase = base; }
 
 private:
+    QList<QSqlRecord> m_gone, m_goneRows;    // what remove() took, for undo()
 };

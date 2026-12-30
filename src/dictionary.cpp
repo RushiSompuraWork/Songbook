@@ -1,5 +1,9 @@
 #include "dictionary.h"
 #include "netguard.h"
+#include "wordnet.h"
+
+#include <QCryptographicHash>
+#include <QStandardPaths>
 
 #include <QDir>
 #include <QFile>
@@ -18,6 +22,8 @@
 
 Dictionary::Dictionary(const QString &cacheFile, const QString &api, QObject *parent)
     : QObject(parent), m_cacheFile(cacheFile), m_api(api), m_net(new QNetworkAccessManager(this)) {
+    if (!cacheFile.isEmpty())
+        m_dir = QFileInfo(cacheFile).absolutePath() + "/wordnet";
     QFile kept(cacheFile);
     if (!cacheFile.isEmpty() && kept.open(QIODevice::ReadOnly)) {
         const QJsonObject o = QJsonDocument::fromJson(kept.readAll()).object();
@@ -66,9 +72,96 @@ QVariantMap Dictionary::parseWiktionary(const QByteArray &json) {
     return meanings.isEmpty() ? QVariantMap() : QVariantMap{{"meanings", meanings}};
 }
 
+bool Dictionary::offlineInstalled() const { return WordNet::installed(m_dir); }
+
+void Dictionary::downloadOffline() {
+    if (m_dir.isEmpty() || m_percent >= 0)
+        return;
+    m_percent = 0;
+    m_downloadError.clear();
+    emit offlineChanged();
+    QNetworkRequest request{QUrl(m_url)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, "Songbook/1.0");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = m_net->get(request);
+    NetGuard::cap(reply, m_bytes + 1024 * 1024);
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64) {
+        const int percent = int(qMin<qint64>(99, got * 100 / qMax<qint64>(1, m_bytes)));
+        if (m_percent >= 0 && percent != m_percent) {
+            m_percent = percent;
+            emit offlineChanged();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QByteArray data = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError)
+            m_downloadError = reply->errorString();
+        else if (QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() != m_sha256)
+            m_downloadError = tr("The download came damaged; nothing was kept");
+        else
+            return unpack(data);
+        m_percent = -1;
+        emit offlineChanged();
+    });
+}
+
+// A checked zip: unpacked beside the kept words, its one folder moved into place.
+void Dictionary::unpack(const QByteArray &archive) {
+    const QString stage = m_dir + ".coming";
+    QDir(stage).removeRecursively();
+    QDir().mkpath(stage + "/out");
+    const QString zip = stage + "/archive.zip";
+    QFile file(zip);
+    if (file.open(QIODevice::WriteOnly))
+        file.write(archive);
+    file.close();
+    // bsdtar reads zips (it is Windows' and macOS' tar); else unzip.
+    QString program = QStandardPaths::findExecutable("bsdtar");
+    QStringList args{"-xf", zip, "-C", stage + "/out"};
+    if (program.isEmpty() && !(program = QStandardPaths::findExecutable("unzip")).isEmpty())
+        args = {"-q", zip, "-d", stage + "/out"};
+    if (program.isEmpty())
+        program = "tar";
+    auto *process = new QProcess(this);
+    const auto done = [this, process, stage](bool ok) {
+        process->deleteLater();
+        const QStringList inside = QDir(stage + "/out").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QDir(m_dir).removeRecursively();
+        if (ok && inside.size() == 1 && QDir().rename(stage + "/out/" + inside.first(), m_dir) && offlineInstalled())
+            QFile::remove(m_dir + "/index.sense");    // not read here
+        else
+            m_downloadError = tr("Couldn't unpack the download");
+        QDir(stage).removeRecursively();
+        m_percent = -1;
+        emit offlineChanged();
+    };
+    connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+        done(status == QProcess::NormalExit && code == 0);
+    });
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            done(false);
+    });
+    process->start(program, args);
+}
+
+void Dictionary::removeOffline() {
+    if (m_dir.isEmpty() || m_percent >= 0)
+        return;
+    QDir(m_dir).removeRecursively();
+    emit offlineChanged();
+}
+
 // The dictionaries on this computer, read by sdcv; `why` is said when they
 // have nothing either.
 void Dictionary::offline(const QString &word, const QString &key, const QString &why) {
+    // The downloaded one first (English); not kept: reading it again is quick.
+    if (m_language == "en" && offlineInstalled()) {
+        const QVariantMap entry = WordNet::lookUp(m_dir, word);
+        if (!entry.isEmpty())
+            return show(word, entry);
+    }
     auto *process = new QProcess(this);
     const int generation = m_generation;
     const auto done = [this, process, word, key, why, generation] {
@@ -207,7 +300,9 @@ void Dictionary::lookUp(const QString &asked) {
         return;
     // English keeps the plain word as its key, as before.
     const QString key = m_language == "en" ? word : m_language + ':' + word;
-    if (m_kept.contains(key))
+    // A kept "not known" doesn't stand in the offline dictionary's way.
+    if (m_kept.contains(key)
+        && (!m_kept.value(key).value("meanings").toList().isEmpty() || !(m_source == "offline" && offlineInstalled())))
         return show(word, m_kept.value(key));
     m_word = word;
     m_phonetic.clear();
@@ -221,7 +316,8 @@ void Dictionary::lookUp(const QString &asked) {
     m_loading = true;
     m_error.clear();
     emit changed();
-    const QString none = tr("No offline dictionary has it (they need sdcv and dictionaries)");
+    const QString none = m_language == "en" && offlineInstalled() ? tr("Not in the dictionary")
+                                                                  : tr("No offline dictionary has it (download one below)");
     if (m_source == "offline")
         return offline(word, key, none);
     const QString base = m_language == "en" ? m_api : m_wiki + m_language + '/';

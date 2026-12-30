@@ -31,6 +31,7 @@ class Store;
 class Radio : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList home READ home NOTIFY changed)
+    Q_PROPERTY(QVariantList kept READ heard NOTIFY changed)    // songs kept from stations
     Q_PROPERTY(QVariantList results READ results NOTIFY changed)
     Q_PROPERTY(QVariantList saved READ saved NOTIFY changed)
     Q_PROPERTY(bool searching READ searching NOTIFY changed)
@@ -171,7 +172,13 @@ public:
     QUrl streamOf(const QString &key) const;
     // Stations are tried before they play (and lists are tested) by this.
     void setChecker(StationCheck *check);
+    // Until called again, nothing is fetched or tried: the app says so before
+    // configure(), and wakes it when the radio is first looked at or used.
+    void sleep() { m_awake = false; }
+    Q_INVOKABLE void wake();
     StationCheck *checker() const { return m_check; }
+    // For the tests: lists served from this computer.
+    void setAllowLocal(bool on) { m_allowLocal = on; }
     // The address to play, once tried: only a public one that answers as a
     // station, where its redirects end; else empty and why.
     void resolve(const QString &key, std::function<void(const QUrl &, const QString &)> done);
@@ -183,6 +190,7 @@ signals:
 
 private:
     void ask(const QString &path, const QString &field);
+    void fetchPublic(const QUrl &url, std::function<void(const QByteArray &, const QString &)> done, int hops = 0);
     void fetchSource(const QString &name, const QString &url);
     void readFiles();
     void build();
@@ -205,6 +213,8 @@ private:
 
     Store *m_store;
     StationCheck *m_check = nullptr;
+    bool m_allowLocal = false;
+    bool m_awake = true;
     bool m_hideBroken = true, m_hideSlow = false, m_reportPlays = false;
     int m_minBitrate = 0;
     QStringList m_neverGenres;

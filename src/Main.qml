@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtQuick.Effects
 import QtQuick.Shapes
+import "ui" as Ui
 
 ApplicationWindow {
     id: win
@@ -27,6 +28,46 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     Tones { id: pal }
+    // A wide window: the player on the left, the list on the right. Only the
+    // right column and the lists' height then change with the size.
+    readonly property bool wide: width >= 760
+    readonly property int listLeft: wide ? 384 : 0
+    function sideKeep(title) {
+        if (radio.keepHeard(title, player.path))
+            say(qsTr("Kept “%1”: it’s on the radio page and under Your music").arg(radio.songQuery(title)))
+        else
+            say(qsTr("“%1” is kept already").arg(radio.songQuery(title)))
+    }
+    // What comes next, under the player: the queue, a station's songs, or a
+    // book's chapters.
+    readonly property var sideRows: {
+        if (!wide)
+            return []
+        if (deck === "radio")
+            return player.kind === "radio" ? player.stationSongs.map((s, i) => ({ name: s.title, meta: i === 0 ? qsTr("now") : s.at, on: i === 0, keep: true })) : []
+        if (deck === "book") {
+            if (!deckBook)
+                return []
+            if (folderBook) {
+                const at = player.path
+                return books.chaptersOf(deckBook.contentId).map((c, i) => ({ name: c.name, meta: "", on: c.path === at, at: i }))
+            }
+            return books.openId !== deckBook.contentId ? []
+                 : books.chapters.map((name, i) => ({ name: name, meta: "", on: i === books.chapter, at: i }))
+        }
+        return player.kind === deck ? player.upNext.map(e => ({ name: e.name, meta: "", on: e.current, at: e.index })) : []
+    }
+    function sidePick(row) {
+        if (deck === "radio")
+            return
+        if (deck !== "book")
+            player.jumpTo(row.at)
+        else if (folderBook)
+            playFolderBook(deckBook, row.at)
+        else
+            withBook(reader => reader.showChapter(row.at, 0))
+    }
+    readonly property alias colours: pal
     readonly property color dim: pal.dim
     readonly property color line: pal.line
     // songbook-shell's icons, carried in the app so they look the same on
@@ -56,59 +97,8 @@ ApplicationWindow {
 
     // The card's round button: an icon (and a few words beside it when
     // set), lit when on; big for play. Its words and key in a tip.
-    component CardButton: Rectangle {
-        id: cb
-        property int glyph: 0
-        property string label: ""
-        property string tip: ""
-        property bool lit: false
-        property bool big: false
-        property bool small: false
-        property bool busy: false      // a turning sign in the glyph's place
-        signal clicked()
-        width: big ? 48 : (label !== "" ? cbRow.implicitWidth + 20 : (small ? 36 : 40))
-        height: big ? 48 : (small ? 36 : 40)
-        radius: height / 2
-        color: big ? pal.bg2 : cbArea.containsMouse ? pal.bg1 : "transparent"
-        Behavior on color { ColorAnimation { duration: 120 } }
-        Row {
-            id: cbRow
-            anchors.centerIn: parent
-            spacing: 5
-            Text {
-                textFormat: Text.PlainText
-                id: cbGlyph
-                anchors.verticalCenter: parent.verticalCenter
-                text: String.fromCharCode(cb.busy ? 0xf021 : cb.glyph)
-                RotationAnimation on rotation {
-                    running: cb.busy; loops: Animation.Infinite; from: 0; to: 360; duration: 1100
-                    onRunningChanged: if (!running) cbGlyph.rotation = 0
-                }
-                font.family: win.glyphs
-                font.pixelSize: cb.big ? 18 : 16
-                color: cb.lit || cb.busy ? pal.accent : cb.big || cbArea.containsMouse ? pal.ink : pal.soft
-            }
-            Text {
-                textFormat: Text.PlainText
-                visible: cb.label !== ""
-                anchors.verticalCenter: parent.verticalCenter
-                text: cb.label
-                font.family: win.glyphs
-                font.pixelSize: 11
-                color: cb.lit ? pal.accent : pal.soft
-            }
-        }
-        MouseArea {
-            id: cbArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: cb.clicked()
-        }
-        ToolTip.visible: cbArea.containsMouse && cb.tip !== ""
-        ToolTip.delay: 450
-        ToolTip.text: cb.tip
-    }
+    component Slot: Item { width: 36; height: 52 }
+    component CardButton: Ui.PlayerButton { pal: win.colours; iconFont: win.glyphs }
 
     // A drawn picture for what has none of its own (and, until pictures
     // come, for every song): a tint and two discs, always the same for the
@@ -133,14 +123,14 @@ ApplicationWindow {
         Rectangle {
             readonly property real d: art.height * 1.6
             width: d; height: d; radius: d / 2
-            x: art.width * (0.48 + (art.n % 30) / 100)
+            x: Math.min(art.width, 320) * (0.48 + (art.n % 30) / 100)
             y: art.height * (0.08 + (art.n % 7) / 20)
             color: art.front
         }
         Rectangle {
             readonly property real d: art.height
             width: d; height: d; radius: d / 2
-            x: art.width * (0.18 + (art.n % 23) / 100)
+            x: Math.min(art.width, 320) * (0.18 + (art.n % 23) / 100)
             y: -art.height * 0.38
             color: art.front
             opacity: 0.45
@@ -159,6 +149,7 @@ ApplicationWindow {
         property bool grey: false
         property int radius: 0
         readonly property string source: covers.revision < 0 || key === "" ? ""
+                                         : address.startsWith("image://") ? address
                                          : address !== "" ? covers.logo(key, address) : covers.url(key)
         readonly property bool real: source !== "" && image.status === Image.Ready
         Art { anchors.fill: parent; seed: pic.key; grey: pic.grey; visible: !pic.real }
@@ -211,28 +202,7 @@ ApplicationWindow {
     }
 
     // A line drawing on a 24 grid, for what the icon font lacks.
-    component LineIcon: Item {
-        id: li
-        property string path: ""
-        property color color: pal.soft
-        width: 18
-        height: 18
-        Shape {
-            width: 24
-            height: 24
-            scale: li.width / 24
-            transformOrigin: Item.TopLeft
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeColor: li.color
-                strokeWidth: 1.8
-                fillColor: "transparent"
-                capStyle: ShapePath.RoundCap
-                joinStyle: ShapePath.RoundJoin
-                PathSvg { path: li.path }
-            }
-        }
-    }
+    component LineIcon: Ui.LineIcon { color: pal.soft }
 
     // The icon a tag is shown by: a service's solid mark, a known genre's
     // line drawing, or none (it keeps its word).
@@ -307,45 +277,50 @@ ApplicationWindow {
     }
 
     // A small icon button: lit when on, its words (and key) in a tip.
-    component RowButton: Rectangle {
-        id: rb
-        property int glyph: 0
-        property string tip: ""
-        property bool lit: false
-        property int size: 13
-        signal clicked()
-        width: 28
-        height: 26
-        radius: Math.min(5, theme.radius)
-        color: rbArea.containsMouse ? pal.bg2 : "transparent"
-        Behavior on color { ColorAnimation { duration: 120 } }
-        Text {
-            textFormat: Text.PlainText
-            anchors.centerIn: parent
-            text: String.fromCharCode(rb.glyph)
-            font.family: win.glyphs
-            font.pixelSize: rb.size
-            color: rb.lit || rbArea.containsMouse ? pal.accent : pal.soft
-        }
-        MouseArea {
-            id: rbArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: rb.clicked()
-        }
-        ToolTip.visible: rbArea.containsMouse && rb.tip !== ""
-        ToolTip.delay: 450
-        ToolTip.text: rb.tip
-    }
+    component RowButton: Ui.RowButton { pal: win.colours; iconFont: win.glyphs; corner: Math.min(5, theme.radius) }
 
     // Which list is on show: the music folder, or the liked songs.
     property string view: "library"
+    // Pages beyond Songbook's own, each a list and nothing more: {id, name,
+    // glyph, source}. The source hands over `rows` ({id, title, detail,
+    // folder}), a `crumb` and a `message` for when there are none, and answers
+    // home(), search(text), open(id), play(id) and back().
+    property var pages: typeof addons !== "undefined" ? addons.pages : []
+    onPagesChanged: Qt.callLater(() => { if (view.startsWith("page:") && !addonPage) show(homeView()) })
+    readonly property var addonPage: view.startsWith("page:") ? pages.find(p => "page:" + p.id === view) || null : null
+    // Settings: Song, Radio and Book can each be hidden (one always stays);
+    // add-ons are off until switched on, and then have their own button.
+    function flag(key, fallback) { return String(prefs.value(key, fallback)) === "true" }
+    property var shown: ({ song: flag("show/song", true), radio: flag("show/radio", true), book: flag("show/book", true),
+                           })
+    readonly property var homes: ({ song: "library", radio: "radio", book: "books" })
+    function kindOfView(v) { return v.startsWith("page:") ? "page" : v === "books" ? "book" : v === "radio" ? v : "song" }
+    function homeView() { return homes[["song", "radio", "book"].find(id => shown[id])] }
+    function setShown(id, on) {
+        const next = Object.assign({}, shown)
+        next[id] = on
+        if (!next.song && !next.radio && !next.book)
+            return false
+        shown = next
+        prefs.setValue("show/" + id, on)
+        keepToShown()
+        return true
+    }
+    // A hidden page is never stayed on. Up next belongs to Song.
+    function keepToShown() { if (!addonPage && !shown[section === "" ? "song" : section]) show(homeView()) }
     // The Songs page as a grid of covers (G), instead of the list.
     property bool showCovers: String(prefs.value("library/covers", false)) === "true"
     readonly property bool gridded: showCovers && view === "library"
+    // The keys go back to the list, unless a box opened from the one closing
+    // (the guide from Settings, from Ctrl+K or from the tour) has them now.
+    function keysToList() {
+        if (!guidePage.visible && !tour.visible && !help.visible)    // visible: from the start of its opening
+            list.forceActiveFocus()
+    }
     function setShowCovers(on) { showCovers = on; prefs.setValue("library/covers", on) }
-    readonly property var rows: view === "liked" ? likes.songs
+    readonly property var rows: view === "kept" ? radio.kept
+                              : addonPage ? (addonPage.source.rows || []).map(e => ({ kind: "entry", id: e.id, name: e.title, detail: e.detail || "", folder: !!e.folder }))
+                              : view === "liked" ? likes.songs
                               : view === "search" ? searchRows
                               : view === "queue" ? player.upNext
                               : view === "tags" ? (tags.open === "" ? win.tagRows : tags.songs)
@@ -379,6 +354,7 @@ ApplicationWindow {
     readonly property var homeBottom: [
         { kind: "link", id: "mixes", go: "mixes", glyph: 0xf16a, name: qsTr("Your YouTube mixes"),
           source: mixes.mixes.length > 0 ? qsTr("%Ln mixes", "", mixes.mixes.length) : qsTr("Shift+Y on a song makes one") },
+        { kind: "link", id: "kept", go: "kept", glyph: 0xf012, name: qsTr("Kept from the radio"), source: qsTr("%Ln songs", "", radio.kept.length) },
         { kind: "link", id: "imports", go: "imports", glyph: 0xf01c, name: qsTr("Imported playlists"), source: qsTr("%Ln imports", "", imports.entries.length) },
         { kind: "link", id: "lists", go: "lists", glyph: 0xf0ca, name: qsTr("Your lists"), source: qsTr("%Ln lists", "", lists.entries.length) },
         { kind: "link", id: "tags", go: "tags", glyph: 0xf02b, name: qsTr("Tags"), source: qsTr("%Ln tags", "", tags.entries.length) },
@@ -394,6 +370,10 @@ ApplicationWindow {
     // One box finds everything, in one list: your music at once, your
     // stations, then YouTube and SoundCloud after a pause in typing, each
     // under its heading. A pasted link offers to import it.
+    readonly property TextInput searchField: searchWrap.input
+    readonly property TextInput commandField: commandBox.input
+    readonly property TextInput tagField: tagFrame.input
+    readonly property TextInput listName: listNameFrame.input
     readonly property string boxText: searchField.text.trim()
     readonly property bool boxLink: /^https?:\/\/\S+$/i.test(boxText)
     property string onlineAsked: ""
@@ -464,7 +444,7 @@ ApplicationWindow {
     // A library row's place in the library, from its place in the list.
     function lib(i) { return view === "library" ? i - homeTop.length : i }
     // The lists opened from Your music: a crumb leads back.
-    readonly property var subViews: ["liked", "lists", "tags", "imports", "mixes", "radio", "yt", "sc", "most", "lately", "rediscover", "genre"]
+    readonly property var subViews: ["kept", "liked", "lists", "tags", "imports", "mixes", "radio", "yt", "sc", "most", "lately", "rediscover", "genre"]
     // The genre open, and its name as shown.
     property string genreOpen: ""
     property string genreName: ""
@@ -477,7 +457,7 @@ ApplicationWindow {
         function onChanged() { if (win.view === "most" || win.view === "lately") win.madeRows = likes.madeForYou(win.view) }
     }
     // The music icon is lit in Your music and in every list opened from it.
-    readonly property string section: view === "books" ? "book" : view === "queue" ? ""
+    readonly property string section: view.startsWith("page:") ? view : view === "books" ? "book" : view === "queue" ? ""
         : view === "radio" || (view === "search" && viewBeforeSearch === "radio") ? "radio" : "song"
     function openLink(go) {
         const e = rows[list.currentIndex] || {}
@@ -512,7 +492,7 @@ ApplicationWindow {
     // station's song).
     function startMix() {
         const e = win.rows[list.currentIndex]
-        if (e && e.kind === "song" && e.path && !e.path.startsWith("radio:") && !e.path.startsWith("web:"))
+        if (e && e.kind === "song" && e.path && !e.path.startsWith("radio:") && !e.path.startsWith("web:") && !e.path.startsWith("ext:"))
             return mixes.start(e.path, e.name)
         if (player.live && player.nowPlaying !== "")
             return mixes.start("", player.nowPlaying)
@@ -556,7 +536,7 @@ ApplicationWindow {
 
     // Song, Radio and Book each have their own player. `deck` is the one on
     // show; `mine`: what is loaded is its own.
-    readonly property string deck: section === "" ? (player.kind === "" ? "song" : player.kind) : section
+    readonly property string deck: section === "" || section === "name" || addonPage ? (player.kind || (shown.song ? "song" : shown.radio ? "radio" : "book")) : section
     readonly property var aside: player.left[deck] || null
     // The text book last listened to or opened.
     property string lastBook: prefs.value("book/last", "")
@@ -677,6 +657,256 @@ ApplicationWindow {
             afterOpen = null
             say(books.error)
         }
+    }
+    // An assistant's "play this book" (AI control): heard from where it was.
+    function playBookById(id) {
+        const book = books.all.find(b => b.contentId === id)
+        if (!book || book.path === "")
+            return false
+        if (book.folderBook) {
+            playFolderBook(book)
+            return true
+        }
+        if (books.openId !== id) {
+            if (books.openId !== "")
+                shutBook()
+            lastBook = id
+            prefs.setValue("book/last", lastBook)
+        }
+        player.pause()
+        withBook(reader => { if (!readAloud.reading) reader.readAloudToggle() })
+        return true
+    }
+    // Every setting the Settings window shows, by "tab › group › name". Buttons
+    // (folders, backups) aren't settings; the AI switch itself and keys stay
+    // out of an assistant's reach.
+    function settingRows() {
+        const out = []
+        const tabs = [[qsTr("Song"), settings.songRows], [qsTr("Radio"), settings.radioRows], [qsTr("Book"), settings.bookRows],
+                      [qsTr("General"), settings.generalRows], [qsTr("Add-ons"), settings.addonRows]]
+        for (const [tab, rows] of tabs) {
+            let group = ""
+            for (const row of rows()) {
+                group = row.head || group
+                if (row.kind === "link" || row.label === qsTr("AI control") || row.label === qsTr("Last.fm key, for its tags"))
+                    continue
+                out.push({ name: tab + " › " + group + " › " + row.label, row: row })
+            }
+        }
+        return out
+    }
+    function settingText(row) {
+        const note = row.note ? "  (" + row.note + ")" : ""
+        if (row.kind === "switch")
+            return (row.on ? "on" : "off") + note
+        if (row.kind === "chips")
+            return row.names[row.chosen] + "  [choices: " + row.names.join(", ") + "]" + note
+        if (row.kind === "stepper")
+            return row.value + (row.type ? "" : "  [set: more or less]") + note
+        return row.value + note
+    }
+    function changeSetting(name, value) {
+        const found = settingRows().find(s => s.name.toLowerCase() === name.toLowerCase())
+        if (!found)
+            return { ok: false, said: "No such setting; list them first" }
+        const row = found.row, v = value.trim().toLowerCase()
+        if (row.kind === "switch") {
+            if (v !== "on" && v !== "off")
+                return { ok: false, said: "This one takes on or off" }
+            if (row.on !== (v === "on"))
+                row.run(1)
+        } else if (row.kind === "chips") {
+            const at = row.names.findIndex(n => n.toLowerCase() === v)
+            if (at < 0)
+                return { ok: false, said: "Choose one of: " + row.names.join(", ") }
+            row.pick(at)
+        } else if (row.kind === "stepper" && !row.type) {
+            if (v !== "more" && v !== "less")
+                return { ok: false, said: "This one takes more or less" }
+            v === "more" ? row.more() : row.less()
+        } else if (row.kind === "stepper") {
+            row.type(value.trim())
+        } else {
+            row.commit(value.trim())
+        }
+        const now = settingRows().find(s => s.name === found.name)
+        return { ok: true, said: found.name + ": " + (now ? settingText(now.row) : "changed") }
+    }
+    // What an assistant asks of the window (AI control). "" leaves it to the
+    // player itself.
+    function aiDo(text) {
+        const r = JSON.parse(text)
+        const yes = said => JSON.stringify({ ok: true, said: said })
+        const no = said => JSON.stringify({ ok: false, said: said })
+        const stations = rows => rows.filter(x => (x.path || "").startsWith("radio:")).slice(0, 25)
+                                     .map(x => ({ id: x.path, name: x.name, about: x.source || "" }))
+        const aloud = typeof readAloud !== "undefined" && readAloud.reading
+        const bookName = deckBook ? deckBook.name : ""
+        const list50 = rows => yes(JSON.stringify(rows.slice(0, 50)))
+        const sameName = (a, b) => a.toLowerCase() === String(b || "").trim().toLowerCase()
+        const named = () => {
+            const titles = {}
+            for (const id in r.names || {})
+                if (r.names[id] !== "")
+                    titles[id] = r.names[id]
+            player.setTitles(titles)
+            for (const id of r.ids)
+                online.remember(id)
+        }
+        switch (r.do) {
+        case "books":
+            return yes(JSON.stringify(books.all.filter(b => b.path !== "").slice(0, 200)
+                .map(b => ({ id: "book:" + b.contentId, name: b.name, author: b.folderBook ? "" : b.source }))))
+        case "book_state":
+            if (aloud || (player.active && player.kind === "book"))
+                return yes("Playing the book " + bookName)
+            if (typeof readAloud !== "undefined" && readAloud.error !== "")
+                return no(readAloud.error)
+            return JSON.stringify({ ok: true, pending: true, said: "Opening" })
+        case "up_next":
+            return list50(player.upNext.map(e => e.name))
+        case "up_next_add":
+            named()
+            player.addToEnd(r.ids)
+            return yes("Added to Up next: " + r.ids.length)
+        case "lists":
+            return list50(lists.entries.map(l => ({ name: l.name, about: l.source || "" })))
+        case "list_add": {
+            if (!lists.available || String(r.name || "").trim() === "")
+                return no("Name a list")
+            named()
+            const added = lists.add(lists.create(String(r.name).slice(0, 100)), r.ids)
+            return yes("Added to the list " + r.name + ": " + added)
+        }
+        case "tags":
+            return list50(tags.entries.map(t => t.name))
+        case "tag_add": {
+            const name = String(r.name || "").trim().slice(0, 100)
+            if (!tags.available || name === "")
+                return no("Name a tag")
+            named()
+            let put = 0
+            for (const id of r.ids)    // toggle takes off a tag already there
+                if (!tags.tagsFor([id]).some(t => t.all && sameName(t.name, name)) && tags.toggle([id], name))
+                    put++
+            return yes("Tagged " + name + ". Newly tagged: " + put)
+        }
+        case "kept":
+            return list50(radio.kept.map(k => ({ name: k.name, from: k.source })))
+        case "settings":
+            return yes(settingRows().map(s => s.name + ": " + settingText(s.row)).join("\n"))
+        case "set": {
+            const done = changeSetting(r.name || "", r.value || "")
+            return JSON.stringify(done)
+        }
+        case "stations":
+            radio.wake()
+            return yes(JSON.stringify(stations(radio.home)))
+        case "radio_search":
+            if (!shown.radio)
+                return no("Radio is hidden in Songbook's settings")
+            show("radio")
+            radio.search(r.words || "")
+            return JSON.stringify({ ok: true, pending: true, said: "Searching" })
+        case "radio_results":
+            if (radio.searching)
+                return JSON.stringify({ ok: true, pending: true, said: "Still searching" })
+            return radio.error !== "" ? no(radio.error) : yes(JSON.stringify(stations(radio.results)))
+        case "play": {
+            const id = (r.ids || [])[0] || ""
+            if (id.startsWith("yt:")) {
+                const ids = r.ids.filter(x => /^yt:[-\w]{11}$/.test(x))
+                if (ids.length === 0)
+                    return no("Not a YouTube id; search first")
+                const titles = {}
+                r.ids.forEach((x, i) => { if ((r.names || [])[i]) titles[x] = String(r.names[i]).slice(0, 300) })
+                player.setTitles(titles)
+                player.playQueue(ids)
+                return yes("Playing from YouTube: " + (titles[ids[0]] || ids[0]) + " (" + ids.length + " queued)")
+            }
+            const from = id.startsWith("list:") ? lists : id.startsWith("tag:") ? tags : null
+            if (from) {
+                const found = from.entries.find(e => sameName(e.name, id.slice(id.indexOf(":") + 1)))
+                if (!found)
+                    return no("No " + (from === lists ? "list" : "tag") + " of that name")
+                const open = e => from === lists ? lists.openList(e.id) : tags.openTag(e.name)
+                const was = from === lists ? lists.entries.find(e => e.id === lists.open)
+                                           : (tags.open !== "" ? { name: tags.open } : undefined)
+                open(found)
+                const titles = {}
+                for (const song of from.songs)
+                    titles[song.path] = song.name
+                player.setTitles(titles)
+                const songs = from.playableFrom(0)
+                if (was)
+                    open(was)
+                else
+                    from === lists ? lists.closeList() : tags.closeTag()
+                if (songs.length === 0)
+                    return no("Nothing in it can be played")
+                player.playQueue(songs)
+                return yes("Playing " + found.name + ", songs: " + songs.length)
+            }
+            if (!id.startsWith("radio:"))
+                return ""
+            const found = radio.results.concat(radio.home).find(x => x.path === id)
+            if (!found)
+                return no("Search for that station first")
+            const titles = {}
+            titles[id] = found.name
+            player.setTitles(titles)
+            player.playQueue([id])
+            return yes("Playing the station " + found.name)
+        }
+        case "volume":
+            if (r.level !== undefined)
+                player.volume = Math.max(0, Math.min(100, Math.round(r.level)))
+            return yes("Volume " + player.volume)
+        case "shuffle":
+            if (player.shuffle !== !!r.on)
+                player.toggleShuffle()
+            return yes("Shuffle " + (player.shuffle ? "on" : "off"))
+        case "repeat":
+            if (!["off", "all", "one"].includes(r.mode))
+                return no("Repeat takes off, all or one")
+            for (let i = 0; i < 3 && player.repeat !== r.mode; ++i)
+                player.cycleRepeat()
+            return yes("Repeat " + player.repeat)
+        case "like":
+            if (!player.active || player.kind === "book")
+                return no("No song or station is playing")
+            likePlaying()
+            return yes("Liked or unliked: " + player.title)
+        case "seek":
+            if (aloud)
+                jumpBy(r.seconds < 0 ? -1 : 1)
+            else if (player.active && !player.live)
+                player.seekBy((r.seconds || 0) * 1000)
+            else
+                return no("Nothing to move in")
+            return yes("Moved")
+        case "speed":
+            if (typeof readAloud === "undefined")
+                return no("No speed to set")
+            readAloud.speed = r.times
+            return yes("Book speed " + readAloud.speed)
+        case "show": {
+            const page = ({ songs: "library", radio: "radio", books: "books", upnext: "queue", liked: "liked" })[r.page]
+            if (!page)
+                return no("Pages: songs, radio, books, upnext, liked")
+            show(page)
+            return view === page ? yes("Showing " + r.page) : no("That page is switched off")
+        }
+        case "now":
+            return aloud ? yes("Reading aloud: " + bookName + ", chapter " + (books.chapter + 1) + " of " + books.chapters.length) : ""
+        case "next":
+        case "previous":
+            if (!aloud)
+                return ""
+            deckStep(r.do === "next" ? 1 : -1)
+            return yes("Chapter " + (books.chapter + 1) + " of " + bookName)
+        }
+        return ""
     }
     // A folder of audio: its chapters as the queue, from the one last heard.
     function playFolderBook(book, chapter) {
@@ -799,11 +1029,16 @@ ApplicationWindow {
     readonly property bool boxView: view === "search" || onlineView || view === "books"
                                     || (view === "radio" && radio.open === "" && (radio.browse === "" || radio.browse === "countries" || radio.browse === "tags"))
     // While the search box has the keyboard, single keys type rather than act.
-    readonly property bool typing: searchField.activeFocus || tagBox.opened || importBox.opened || stationBox.opened || listBox.opened || bookDetails.opened || folderChapters.opened || reading
+    readonly property bool typing: searchField.activeFocus || tagBox.opened || importBox.opened || stationBox.opened || listBox.opened || bookDetails.opened || folderChapters.opened || reading || addonBox.opened || guidePage.opened || tour.opened
                                    || rowMenu.opened
     property string viewBeforeSearch: "library"
 
     function startSearch() {
+        if (addonPage) {    // the box is this page's own
+            searchField.forceActiveFocus()
+            searchField.selectAll()
+            return
+        }
         // In YouTube or SoundCloud, / types a search for that source.
         if (view !== "books" && !(view === "radio" && (radio.browse === "countries" || radio.browse === "tags"))) {
             if (view !== "search")
@@ -815,7 +1050,11 @@ ApplicationWindow {
     }
     // Enter in the box: an online search, or play the song picked.
     function submitBox() {
-        if (view === "radio" && (radio.browse === "countries" || radio.browse === "tags")) {
+        if (addonPage) {
+            addonPage.source.search(searchField.text)
+            searchField.focus = false
+            list.currentIndex = 0
+        } else if (view === "radio" && (radio.browse === "countries" || radio.browse === "tags")) {
             searchField.focus = false
             openCurrent()
         } else if (view === "radio") {
@@ -935,6 +1174,8 @@ ApplicationWindow {
     function show(name) {
         if (view === name)
             return
+        if (name.startsWith("page:") ? !pages.some(p => "page:" + p.id === name) : !shown[kindOfView(name)])
+            return
         view = name
         list.currentIndex = 0
         // The box holds what this view searched for.
@@ -948,10 +1189,12 @@ ApplicationWindow {
             searchField.text = search.query
         else if (name !== "books")
             searchField.text = ""
+        if (addonPage)
+            addonPage.source.home()
     }
     property var boxQueries: ({})
     // Going anywhere puts the list back in place of the lyrics.
-    onViewChanged: { lyricsPanel.close(); viewFade.restart() }
+    onViewChanged: { lyricsPanel.close(); viewFade.restart(); Qt.callLater(keepToShown); if (view === "radio") radio.wake() }
     // The card coming up shows the words of what plays, when asked to.
     onVisibleChanged: if (visible) openLyricsIfAsked()
     NumberAnimation { id: viewFade; target: list; property: "opacity"; from: 0.2; to: 1; duration: 160; easing.type: Easing.OutCubic }
@@ -983,6 +1226,8 @@ ApplicationWindow {
         const e = win.rows[list.currentIndex]
         if (!e || e.kind !== "song")
             return
+        if ((e.path || "").startsWith("ext:"))
+            return win.say(qsTr("An add-on’s sound can’t be liked yet"))
         if (!likes.available) {
             win.say(qsTr("Likes aren't being saved"))
             return
@@ -1004,6 +1249,8 @@ ApplicationWindow {
             win.say(qsTr("Nothing is playing"))
             return
         }
+        if (player.path.startsWith("ext:"))
+            return win.say(qsTr("An add-on’s sound can’t be liked yet"))
         if (!likes.available) {
             win.say(qsTr("Likes aren't being saved"))
             return
@@ -1043,7 +1290,7 @@ ApplicationWindow {
     }
     function notForMeCurrent() {
         const e = win.rows[list.currentIndex]
-        if (!e || e.kind !== "song" || (e.path || "").startsWith("radio:") || (e.path || "").startsWith("web:"))
+        if (!e || e.kind !== "song" || (e.path || "").startsWith("radio:") || (e.path || "").startsWith("web:") || (e.path || "").startsWith("ext:"))
             return
         if (!likes.available) {
             win.say(qsTr("Likes aren't being saved"))
@@ -1082,6 +1329,17 @@ ApplicationWindow {
             return
         if (e.kind === "link")
             return win.openLink(e.go)
+        if (e.kind === "entry") {
+            if (e.folder) {
+                win.addonPage.source.open(e.id)
+                list.currentIndex = 0
+            } else {
+                win.addonPage.source.play(e.id)
+            }
+            return
+        }
+        if (e.kind === "heard" && win.view === "kept")
+            return win.findOnYouTube(e.name)
         if (e.kind === "mix" && win.view === "mixes")
             return mixes.start("yt:" + e.id, e.name)
         if (win.view === "radio") {
@@ -1256,12 +1514,31 @@ ApplicationWindow {
         radio.searchYouTube(words)
         list.currentIndex = 0
     }
+    // What a radio song's lookup found; any of them saved is tagged Radio.
+    property string radioWords: ""
+    property var radioFound: ({})
+    Connections {
+        target: online
+        function onResultsChanged() {
+            if (win.radioWords !== "" && searchField.text === win.radioWords)
+                for (const song of online.results.yt || [])
+                    win.radioFound[song.path] = true
+        }
+    }
+    Connections {
+        target: typeof downloads !== "undefined" ? downloads : null
+        function onFinished(key, path) {
+            if (win.radioFound[key] && tags.available && !tags.tagsAt(path).some(t => t.toLowerCase() === "radio"))
+                tags.toggle([path], "Radio")
+        }
+    }
     function findOnYouTube(title) {
         const words = radio.songQuery(title)
         if (words === "")
             return
         show("yt")
         searchField.text = words
+        radioWords = words
         online.search("yt", words)
         list.currentIndex = 0
         say(qsTr("Looking for “%1” on YouTube").arg(words))
@@ -1316,7 +1593,7 @@ ApplicationWindow {
         }
         else if (win.view === "imports" && e && e.kind === "import") {
             imports.remove(e.id)
-            win.say(qsTr("Removed the import “%1”").arg(e.name))
+            win.say(qsTr("Removed the import “%1”").arg(e.name), () => imports.undo())
         }
     }
 
@@ -1529,6 +1806,11 @@ ApplicationWindow {
     }
 
     function goBack() {
+        if (win.addonPage) {
+            if (win.addonPage.source.back())
+                list.currentIndex = 0
+            return
+        }
         if (win.view === "radio" && radio.open !== "") {
             const key = radio.open
             radio.closeChannel()
@@ -1630,6 +1912,10 @@ ApplicationWindow {
         const add = (id, name, key, glyph, fn) => out.push({ id: id, name: name, key: key, glyph: glyph, run: at(fn) })
         const path = e.path || ""
         const station = path.startsWith("radio:")
+        if (e.kind === "entry") {
+            add("play", e.folder ? qsTr("Open") : qsTr("Play"), "Enter", e.folder ? 0xf07b : 0xf04b, win.openCurrent)
+            return out
+        }
         if (e.kind === "song" && station) {
             add("play", qsTr("Play"), "Enter", 0xf04b, win.openCurrent)
             add("like", e.liked || win.view === "liked" ? qsTr("Take off your favourites") : qsTr("Keep as a favourite"), "F",
@@ -1645,7 +1931,7 @@ ApplicationWindow {
             if (e.playable !== false && path !== "")
                 add("play", qsTr("Play from here"), "Enter", 0xf04b, win.openCurrent)
             add("like", liked ? qsTr("Unlike") : qsTr("Like"), "F", liked ? 0xf004 : 0xf08a, win.likeCurrent)
-            if (path !== "" && !path.startsWith("web:")) {
+            if (path !== "" && !path.startsWith("web:") && !path.startsWith("ext:")) {
                 if (win.view !== "queue") {
                     add("queue", qsTr("Add to Up next"), "A", 0xf067, () => win.addToUpNext(false))
                     add("next", qsTr("Play next"), "Shift+A", 0, () => win.addToUpNext(true))
@@ -1761,7 +2047,7 @@ ApplicationWindow {
         rowMenu.title = e.name || ""
         rowMenu.actions = actions
         rowMenu.x = Math.max(8, Math.min(x, win.width - rowMenu.width - 8))
-        rowMenu.y = Math.max(8, Math.min(y, win.height - rowMenu.implicitHeight - 8))
+        rowMenu.askY = y
         rowMenu.open()
     }
     function openMenuOnChosen() {
@@ -1791,8 +2077,8 @@ ApplicationWindow {
     // One key per Shortcut, so `omarchy agent look` can press each of them.
     // Enter: in the search box, its search (the box itself never sees the
     // key: a shortcut is served first); else, open or play the row.
-    Shortcut { sequence: "Return"; enabled: !win.reading; onActivated: searchField.activeFocus ? win.submitBox() : win.openCurrent() }
-    Shortcut { sequence: "Enter"; enabled: !win.reading; onActivated: searchField.activeFocus ? win.submitBox() : win.openCurrent() }
+    Shortcut { sequence: "Return"; enabled: !win.reading && !commands.opened; onActivated: searchField.activeFocus ? win.submitBox() : win.openCurrent() }
+    Shortcut { sequence: "Enter"; enabled: !win.reading && !commands.opened; onActivated: searchField.activeFocus ? win.submitBox() : win.openCurrent() }
     Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: win.openRight() }
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: win.openRight() }
     Shortcut { sequence: "Backspace"; enabled: !win.typing; onActivated: win.goBack() }
@@ -1804,13 +2090,13 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         enabled: !win.reading && !rowMenu.opened && !settings.opened && !tagBox.opened && !importBox.opened
-                 && !stationBox.opened && !help.opened && !lyricsPanel.opened
-                 && !listBox.opened && !bookDetails.opened && !folderChapters.opened
+                 && !stationBox.opened && !help.opened && !guidePage.opened && !tour.opened && !lyricsPanel.opened
+                 && !listBox.opened && !bookDetails.opened && !folderChapters.opened && !commands.opened
         onActivated: win.stepBack()
     }
-    Shortcut { sequence: "Up"; enabled: !win.reading; onActivated: win.step(-1) }
+    Shortcut { sequence: "Up"; enabled: !win.reading && !commands.opened; onActivated: win.step(-1) }
     Shortcut { sequence: "K"; enabled: !win.typing; onActivated: win.step(-1) }
-    Shortcut { sequence: "Down"; enabled: !win.reading; onActivated: win.step(1) }
+    Shortcut { sequence: "Down"; enabled: !win.reading && !commands.opened; onActivated: win.step(1) }
     Shortcut { sequence: "J"; enabled: !win.typing; onActivated: win.step(1) }
     // Radio: + adds a station of the user's own, E opens their file, Ctrl+R reads the lists again.
     Shortcut { sequence: "+"; enabled: !win.typing && win.view === "radio"; onActivated: stationBox.open() }
@@ -1849,7 +2135,7 @@ ApplicationWindow {
         enabled: !win.typing
         onActivated: {
             const e = win.rows[list.currentIndex]
-            if (win.view === "radio" && e && e.kind === "heard")
+            if (e && e.kind === "heard")
                 win.findOnYouTube(e.name)
             else if (win.stationSong() !== "")
                 win.findOnYouTube(win.stationSong())
@@ -1865,7 +2151,7 @@ ApplicationWindow {
             if (song === "")
                 win.say(qsTr("This station doesn't say what it plays"))
             else if (radio.keepHeard(song, player.path))
-                win.say(qsTr("Kept “%1”: it waits on the radio page").arg(radio.songQuery(song)))
+                win.say(qsTr("Kept “%1”: it’s on the radio page and under Your music").arg(radio.songQuery(song)))
             else
                 win.say(qsTr("“%1” is kept already").arg(radio.songQuery(song)))
         }
@@ -1879,7 +2165,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Tab"; enabled: !win.typing
         onActivated: {
-            const places = ["library", "radio", "books", "queue"]
+            const places = ["library", "radio", "books", "queue"].filter(p => win.shown[win.kindOfView(p)]).concat(win.pages.map(p => "page:" + p.id))
             const at = places.indexOf(win.section === "song" ? "library" : win.view)
             win.show(places[(at + 1) % places.length])
         }
@@ -1908,7 +2194,9 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Home"; enabled: !win.typing; onActivated: win.toEnd(false) }
     Shortcut { sequence: "End"; enabled: !win.typing; onActivated: win.toEnd(true) }
-    Shortcut { sequence: "G"; enabled: !win.typing; onActivated: if (win.view === "library") win.setShowCovers(!win.showCovers) }
+    Shortcut { sequence: "G"; enabled: !win.typing; onActivated: {
+            if (win.view === "library") win.setShowCovers(!win.showCovers)
+        } }
     Shortcut {
         sequence: "F11"
         // The side panel is placed by the shell; only the card fills the screen.
@@ -1959,12 +2247,14 @@ ApplicationWindow {
         : qsTr("Music")
     // The crumb above a list opened from another: click or Backspace goes back.
     readonly property string crumb:
-        view === "liked" ? qsTr("Your music") + " / " + qsTr("Liked")
+        addonPage ? (addonPage.source.crumb ? addonPage.name + " / " + addonPage.source.crumb : "")
+        : view === "liked" ? qsTr("Your music") + " / " + qsTr("Liked")
         : view === "mixes" ? qsTr("Your music") + " / " + qsTr("Your YouTube mixes")
         : view === "most" ? qsTr("Your music") + " / " + qsTr("Most played")
         : view === "genre" ? qsTr("Your music") + " / " + genreName
         : view === "rediscover" ? qsTr("Your music") + " / " + qsTr("Rediscover")
         : view === "lately" ? qsTr("Your music") + " / " + qsTr("Not heard lately")
+        : view === "kept" ? qsTr("Your music") + " / " + qsTr("Kept from the radio")
         : view === "imports" && imports.open === "" ? qsTr("Your music") + " / " + qsTr("Imported playlists")
         : view === "lists" && lists.open === "" ? qsTr("Your music") + " / " + qsTr("Your lists")
         : view === "lists" ? qsTr("Your lists") + " / " + lists.openName
@@ -2005,7 +2295,7 @@ ApplicationWindow {
                 id: track
                 transform: Translate { x: win.slide }
                 objectName: "seekBar"
-                anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 20; leftMargin: 20; rightMargin: 20 }
+                anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 20; leftMargin: 20; rightMargin: win.wide ? parent.width - win.listLeft + 20 : 20 }
                 height: 118
                 readonly property bool live: win.mine ? player.live : win.deck === "radio" && win.deckFull
                 readonly property real played: win.textBook ? Math.max(0, win.deckBook ? win.deckBook.progress : 0)
@@ -2211,54 +2501,75 @@ ApplicationWindow {
             Item {
                 id: controls
                 transform: Translate { x: win.slide }
-                anchors { top: track.bottom; left: parent.left; right: parent.right; topMargin: 10; leftMargin: 12; rightMargin: 12 }
+                anchors { top: track.bottom; left: parent.left; right: parent.right; topMargin: 10; leftMargin: 12; rightMargin: win.wide ? parent.width - win.listLeft + 12 : 12 }
                 height: 52
+                // Each button has its own place on every page; a page without
+                // one leaves the place empty.
                 Row {
                     anchors.centerIn: parent
-                    spacing: win.deck === "radio" ? 14 : win.deck === "book" ? Math.max(0, Math.min(4, (controls.width - 36 * 8 - 48) / 8))
-                             : Math.max(0, Math.min(8, (controls.width - 36 * 7 - 48) / 7))
-                    CardButton {
-                        objectName: "sleepMark"
-                        small: true
-                        anchors.verticalCenter: parent.verticalCenter
-                        glyph: 0xf186
-                        label: sleep.mode === "off" ? "" : sleep.mode === "end" ? "⏎" : String(sleep.minutesLeft)
-                        lit: sleep.mode !== "off"
-                        tip: qsTr("Sleep timer (Z): %1").arg(win.sleepText())
-                        onClicked: { sleep.cycle(); win.say(win.sleepText()) }
+                    spacing: Math.max(0, Math.min(8, (controls.width - 36 * 8 - 48) / 8))
+                    Slot {
+                        CardButton {
+                            objectName: "sleepMark"
+                            small: true
+                            stacked: true
+                            anchors.centerIn: parent
+                            glyph: 0xf186
+                            label: sleep.mode === "off" ? "" : sleep.mode === "end" ? "⏎" : String(sleep.minutesLeft)
+                            lit: sleep.mode !== "off"
+                            tip: qsTr("Sleep timer (Z): %1").arg(win.sleepText())
+                            onClicked: { sleep.cycle(); win.say(win.sleepText()) }
+                        }
                     }
-                    CardButton { objectName: "shuffle"; visible: win.deck === "song"; small: true; glyph: 0xf074; lit: player.shuffle; tip: qsTr("Shuffle (S)"); anchors.verticalCenter: parent.verticalCenter
-                                 onClicked: { player.toggleShuffle(); win.say(player.shuffle ? qsTr("Shuffle on") : qsTr("Shuffle off")) } }
-                    CardButton { objectName: "repeat"; visible: win.deck === "song"; small: true; glyph: 0xf01e; label: player.repeat === "one" ? "1" : ""; lit: player.repeat !== "off"
-                                 tip: qsTr("Repeat (R)"); anchors.verticalCenter: parent.verticalCenter
-                                 onClicked: { player.cycleRepeat(); win.say(player.repeat === "all" ? qsTr("Repeat all") : player.repeat === "one" ? qsTr("Repeat this song") : qsTr("Repeat off")) } }
-                    CardButton {
-                        objectName: "speed"
-                        visible: win.deck === "book"
-                        small: true
-                        anchors.verticalCenter: parent.verticalCenter
-                        glyph: 0xf0e4
-                        label: readAloud.speed.toFixed(1)
-                        tip: qsTr("Reading speed")
-                        onClicked: readAloud.speed = readAloud.speed >= 1.95 ? 0.8 : Math.round((readAloud.speed + 0.2) * 10) / 10
+                    Slot {
+                        CardButton { objectName: "shuffle"; visible: win.deck === "song"; small: true; glyph: 0xf074; lit: player.shuffle; tip: qsTr("Shuffle (S)"); anchors.centerIn: parent
+                                onClicked: { player.toggleShuffle(); win.say(player.shuffle ? qsTr("Shuffle on") : qsTr("Shuffle off")) } }
+                        CardButton {
+                            objectName: "speed"
+                            visible: win.deck === "book"
+                            small: true
+                            anchors.centerIn: parent
+                            stacked: true
+                            label: readAloud.speed.toFixed(1) + "×"
+                            tip: qsTr("Reading speed")
+                            onClicked: readAloud.speed = readAloud.speed >= 1.95 ? 0.8 : Math.round((readAloud.speed + 0.2) * 10) / 10
+                        }
                     }
-                    CardButton { objectName: "previous"; small: true; glyph: 0xf048; tip: win.deck === "book" ? qsTr("Previous chapter") : qsTr("Previous (P)"); anchors.verticalCenter: parent.verticalCenter; onClicked: win.deckStep(-1) }
-                    CardButton { objectName: "back"; visible: win.deck === "book"; small: true; glyph: 0xf04a; tip: qsTr("Back %1 s (,)").arg(win.jumpOf(-1)); anchors.verticalCenter: parent.verticalCenter; onClicked: win.jumpBy(-1) }
-                    CardButton {
-                        objectName: "playButton"
-                        glyph: win.deckPlaying ? 0xf04c : 0xf04b
-                        busy: win.waitingSound && win.mine
-                        big: true
-                        tip: qsTr("Play or pause (Space)")
-                        onClicked: win.playPause()
+                    Slot {
+                        CardButton { objectName: "repeat"; visible: win.deck === "song"; small: true; stacked: true; glyph: 0xf01e; label: player.repeat === "one" ? "1" : ""; lit: player.repeat !== "off"
+                            tip: qsTr("Repeat (R)"); anchors.centerIn: parent
+                            onClicked: { player.cycleRepeat(); win.say(player.repeat === "all" ? qsTr("Repeat all") : player.repeat === "one" ? qsTr("Repeat this song") : qsTr("Repeat off")) } }
+                        CardButton { objectName: "back"; visible: win.deck === "book"; small: true; glyph: 0xf04a; tip: qsTr("Back %1 s (,)").arg(win.jumpOf(-1)); anchors.centerIn: parent; onClicked: win.jumpBy(-1) }
                     }
-                    CardButton { objectName: "forward"; visible: win.deck === "book"; small: true; glyph: 0xf04e; tip: qsTr("Forward %1 s (.)").arg(win.jumpOf(1)); anchors.verticalCenter: parent.verticalCenter; onClicked: win.jumpBy(1) }
-                    CardButton { objectName: "next"; small: true; glyph: 0xf051; tip: win.deck === "book" ? qsTr("Next chapter") : qsTr("Next (N)"); anchors.verticalCenter: parent.verticalCenter; onClicked: win.deckStep(1) }
-                    CardButton { objectName: "bookmarkButton"; visible: win.deck === "book"; small: true; glyph: 0xf097; tip: qsTr("Bookmark this spot"); anchors.verticalCenter: parent.verticalCenter; onClicked: win.markBook() }
-                    CardButton { objectName: "likeButton"; visible: win.deck !== "book"; small: true; glyph: win.playingLiked && win.mine ? 0xf004 : 0xf08a; lit: win.playingLiked && win.mine
-                                 tip: qsTr("Like the song playing"); anchors.verticalCenter: parent.verticalCenter; onClicked: if (win.mine) win.likePlaying() }
-                    CardButton { objectName: "settingsButton"; small: true; glyph: 0xf013; tip: qsTr("Settings (Ctrl+,)"); anchors.verticalCenter: parent.verticalCenter
-                                 onClicked: settings.open() }
+                    Slot {
+                        CardButton { objectName: "previous"; small: true; glyph: 0xf048; tip: win.deck === "book" ? qsTr("Previous chapter") : qsTr("Previous (P)"); anchors.centerIn: parent; onClicked: win.deckStep(-1) }
+                    }
+                    Slot { width: 48
+                        CardButton {
+                            anchors.centerIn: parent
+                            objectName: "playButton"
+                            glyph: win.deckPlaying ? 0xf04c : 0xf04b
+                            busy: win.waitingSound && win.mine
+                            big: true
+                            tip: qsTr("Play or pause (Space)")
+                            onClicked: win.playPause()
+                        }
+                    }
+                    Slot {
+                        CardButton { objectName: "next"; small: true; glyph: 0xf051; tip: win.deck === "book" ? qsTr("Next chapter") : qsTr("Next (N)"); anchors.centerIn: parent; onClicked: win.deckStep(1) }
+                    }
+                    Slot {
+                        CardButton { objectName: "forward"; visible: win.deck === "book"; small: true; glyph: 0xf04e; tip: qsTr("Forward %1 s (.)").arg(win.jumpOf(1)); anchors.centerIn: parent; onClicked: win.jumpBy(1) }
+                    }
+                    Slot {
+                        CardButton { objectName: "likeButton"; visible: win.deck !== "book"; small: true; glyph: win.playingLiked && win.mine ? 0xf004 : 0xf08a; lit: win.playingLiked && win.mine
+                            tip: qsTr("Like the song playing"); anchors.centerIn: parent; onClicked: if (win.mine) win.likePlaying() }
+                        CardButton { objectName: "bookmarkButton"; visible: win.deck === "book"; small: true; glyph: 0xf097; tip: qsTr("Bookmark this spot"); anchors.centerIn: parent; onClicked: win.markBook() }
+                    }
+                    Slot {
+                        CardButton { objectName: "settingsButton"; small: true; glyph: 0xf013; tip: qsTr("Settings (Ctrl+,)"); anchors.centerIn: parent
+                                onClicked: settings.open() }
+                    }
                 }
             }
             // The mouse wheel anywhere over the strip and the controls: louder or softer.
@@ -2274,99 +2585,55 @@ ApplicationWindow {
             }
 
             // The one box, and beside it the lyrics and Up next.
-            Rectangle {
+            Ui.SearchBox {
                 id: searchWrap
                 transform: Translate { x: win.slide }
-                anchors { top: controls.bottom; left: parent.left; right: places.left; topMargin: 12; leftMargin: 14; rightMargin: 6 }
-                height: 40
-                color: "transparent"
-                border.color: searchField.activeFocus || searchField.text !== "" ? pal.accent : pal.line
-                border.width: 1
-                radius: Math.min(6, theme.radius)
-                // The volume, always shown as the box's fill; brighter while turned.
-                Rectangle {
-                    objectName: "volumeFill"
-                    opacity: volumeArea.turning ? 1 : 0.6
-                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 1 }
-                    width: (parent.width - 2) * player.volume / 100
-                    radius: parent.radius
-                    color: pal.bg2
-                }
-                TextInput {
-                    id: searchField
-                    objectName: "searchField"
-                    anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
-                    verticalAlignment: TextInput.AlignVCenter
-                    horizontalAlignment: TextInput.AlignLeft
-                    clip: true
-                    color: pal.ink
-                    selectionColor: pal.accent
-                    selectedTextColor: theme.accentForeground
-                    font.family: win.glyphs
-                    font.pixelSize: 14
-                    // Your own music is searched as you type; online, on Enter.
-                    onTextChanged: {
-                        if (win.view === "books")
-                            books.filter = text
-                        else if (win.view === "radio" && (radio.browse === "countries" || radio.browse === "tags"))
-                            radio.filterBrowse(text)
-                        else {
-                            if (text !== "" && win.view !== "search") {
-                                win.viewBeforeSearch = win.view
-                                win.view = "search"
-                                list.currentIndex = 0
-                            }
-                            searchDelay.restart()
+                anchors { top: win.wide ? parent.top : controls.bottom; left: parent.left; right: places.left; topMargin: win.wide ? 20 : 12; leftMargin: win.listLeft + 14; rightMargin: 6 }
+                pal: win.colours
+                selectedInk: theme.accentForeground
+                fontFamily: win.glyphs
+                corner: Math.min(6, theme.radius)
+                volume: player.volume
+                onTurned: volume => player.volume = volume
+                placeholder: win.addonPage ? qsTr("Search %1").arg(win.addonPage.name)
+                             : win.view === "radio" && radio.browse === "countries" ? qsTr("Type to narrow the countries")
+                             : win.view === "radio" && radio.browse === "tags" ? qsTr("Type to narrow the genres and tags")
+                             : win.view === "books" ? qsTr("Type to narrow your books (/)")
+                             : win.deck === "radio" ? qsTr("Find a station (/)")
+                             : qsTr("Search or paste a link")
+            }
+            // Your own music is searched as you type; online, on Enter.
+            Connections {
+                target: searchField
+                function onTextChanged() {
+                    const text = searchField.text
+                    if (win.addonPage)
+                        return
+                    if (win.view === "books")
+                        books.filter = text
+                    else if (win.view === "radio" && (radio.browse === "countries" || radio.browse === "tags"))
+                        radio.filterBrowse(text)
+                    else {
+                        if (text !== "" && win.view !== "search") {
+                            win.viewBeforeSearch = win.view
+                            win.view = "search"
+                            list.currentIndex = 0
                         }
-                    }
-                    // A new query starts the results at the top; the box
-                    // cleared on leaving a place moves nothing.
-                    Timer {
-                        id: searchDelay
-                        interval: 150
-                        onTriggered: {
-                            if (search.query === searchField.text)
-                                return
-                            search.query = searchField.text
-                            if (win.view === "search")
-                                list.currentIndex = 0
-                        }
-                    }
-                    Text {
-                        textFormat: Text.PlainText
-                        anchors.fill: parent
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: Text.AlignLeft
-                        visible: parent.text === ""
-                        color: pal.dim
-                        font: parent.font
-                        elide: Text.ElideRight
-                        text: win.view === "radio" && radio.browse === "countries" ? qsTr("Type to narrow the countries")
-                              : win.view === "radio" && radio.browse === "tags" ? qsTr("Type to narrow the genres and tags")
-                              : win.view === "books" ? qsTr("Type to narrow your books (/)")
-                              : win.deck === "radio" ? qsTr("Find a station (/)")
-                              : qsTr("Search or paste a link")
+                        searchDelay.restart()
                     }
                 }
-                // A click types or pastes; held for a second, a drag is the volume.
-                MouseArea {
-                    id: volumeArea
-                    objectName: "volumeArea"
-                    property bool turning: false
-                    anchors.fill: parent
-                    preventStealing: true
-                    cursorShape: turning ? Qt.SizeHorCursor : Qt.IBeamCursor
-                    pressAndHoldInterval: 600
-                    onPressAndHold: turning = true
-                    onPositionChanged: mouse => { if (turning) player.volume = Math.round(Math.max(0, Math.min(1, mouse.x / width)) * 100) }
-                    onReleased: mouse => {
-                        if (!turning && containsMouse) {
-                            searchField.forceActiveFocus()
-                            searchField.cursorPosition = searchField.positionAt(mouse.x - searchField.x)
-                        }
-                        turning = false
-                    }
-                    onCanceled: turning = false
+            }
+            // A new query starts the results at the top; the box cleared on
+            // leaving a place moves nothing.
+            Timer {
+                id: searchDelay
+                interval: 150
+                onTriggered: {
+                    if (search.query === searchField.text)
+                        return
+                    search.query = searchField.text
+                    if (win.view === "search")
+                        list.currentIndex = 0
                 }
             }
             Row {
@@ -2384,7 +2651,7 @@ ApplicationWindow {
                              onClicked: lyricsPanel.opened ? lyricsPanel.close() : lyricsPanel.open() }
                 CardButton {
                     objectName: "place-queue"
-                    visible: win.deck === "song"
+                    visible: win.deck === "song" && !win.wide    // there Up next is in sight
                     glyph: 0xf03a
                     small: true
                     lit: win.view === "queue"
@@ -2408,7 +2675,7 @@ ApplicationWindow {
                 id: crumbText
                 objectName: "crumb"
                 visible: win.crumb !== ""
-                anchors { top: searchWrap.bottom; left: parent.left; topMargin: 12; leftMargin: 22 }
+                anchors { top: searchWrap.bottom; left: parent.left; topMargin: 12; leftMargin: win.listLeft + 22 }
                 text: (win.rightToLeft ? "→  " : "←  ") + win.crumb
                 // Cut short where the line beside it (Download all) begins.
                 width: Math.min(implicitWidth, parent.width - 44 - (addBar.visible ? addBar.taken : 0))
@@ -2434,23 +2701,20 @@ ApplicationWindow {
                 visible: recording || station || tag || playlists || finding || saveable || browser || playingStation
                 // What it holds at the right, for the crumb to stop before.
                 readonly property real taken: (addLabel.visible ? addLabel.width + 12 : 0) + (recordLabel.visible ? recordLabel.width + 12 : 0)
-                Text {
-                    textFormat: Text.PlainText
+                Ui.TextLink {
                     id: recordLabel
                     visible: addBar.playingStation && !addBar.recording
                     anchors { right: addLabel.visible ? addLabel.left : parent.right; rightMargin: addLabel.visible ? 16 : 22
                               verticalCenter: parent.verticalCenter }
                     text: qsTr("● Record")
-                    color: recordArea.containsMouse ? pal.ink : pal.dim
-                    font.pixelSize: 13
-                    MouseArea { id: recordArea; objectName: "record"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: win.toggleRecording() }
+                    pal: win.colours
+                    areaName: "record"
+                    onClicked: win.toggleRecording()
                 }
-                anchors { top: searchWrap.bottom; left: parent.left; right: parent.right; topMargin: 10 }
+                anchors { top: searchWrap.bottom; left: parent.left; right: parent.right; topMargin: 10; leftMargin: win.listLeft }
                 height: 18
                 transform: Translate { x: win.slide }
-                Text {
-                    textFormat: Text.PlainText
+                Ui.TextLink {
                     id: addLabel
                     anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
                     width: Math.min(implicitWidth, parent.width - 130)
@@ -2461,10 +2725,9 @@ ApplicationWindow {
                           : addBar.finding ? qsTr("Find on YouTube")
                           : addBar.saveable ? qsTr("Download all (%1)").arg(win.toSave.length)
                           : addBar.playlists ? qsTr("Import a list…") : addBar.tag ? qsTr("Tag the song playing…") : qsTr("Add a station…")
-                    color: addArea.containsMouse ? pal.ink : pal.dim
-                    font.pixelSize: 13
-                    MouseArea { id: addArea; objectName: "addThing"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.finding ? imports.findOpen() : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open() }
+                    pal: win.colours
+                    areaName: "addThing"
+                    onClicked: addBar.recording ? recorder.stop() : addBar.browser ? handoff.take() : addBar.finding ? imports.findOpen() : addBar.saveable ? win.saveAll(imports.open, imports.openName) : addBar.playlists ? importBox.open() : addBar.tag ? win.tagPlaying() : stationBox.open()
                 }
             }
 
@@ -2473,91 +2736,97 @@ ApplicationWindow {
                 id: queueBar
                 objectName: "queueBar"
                 visible: win.view === "queue" && player.upNext.length > 1
-                Text {
-                    textFormat: Text.PlainText
+                Ui.TextLink {
                     anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
                     text: qsTr("Save as a list")
-                    color: saveArea.containsMouse ? pal.ink : pal.dim
-                    font.pixelSize: 13
-                    MouseArea { id: saveArea; objectName: "saveUpNext"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: win.saveUpNext() }
+                    pal: win.colours
+                    areaName: "saveUpNext"
+                    onClicked: win.saveUpNext()
                 }
-                anchors { top: searchWrap.bottom; left: parent.left; right: parent.right; topMargin: 10 }
+                anchors { top: searchWrap.bottom; left: parent.left; right: parent.right; topMargin: 10; leftMargin: win.listLeft }
                 height: 18
                 transform: Translate { x: win.slide }
-                Text {
-                    textFormat: Text.PlainText
+                Ui.TextLink {
                     anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
                     text: qsTr("Clear Up next")
-                    color: clearArea.containsMouse ? pal.ink : pal.dim
-                    font.pixelSize: 13
-                    MouseArea { id: clearArea; objectName: "clearUpNext"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor; onClicked: win.clearUpNext() }
+                    pal: win.colours
+                    areaName: "clearUpNext"
+                    onClicked: win.clearUpNext()
                 }
             }
 
             // The bottom buttons: one for each kind of thing. A later kind is
             // one more line here; names show while there is room for them.
-            Item {
+            Ui.BottomRow {
                 id: tabs
                 objectName: "tabs"
                 anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
-                height: 60
-                Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: pal.line }
-                readonly property var kinds: [
-                    { id: "song", name: qsTr("Song"), go: "library", glyph: 0, tip: qsTr("Your music and lists (1)") },
+                readonly property var all: [
+                    { id: "song", name: qsTr("Song"), go: "library", glyph: 0, path: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 9a2 2 0 1 0 0.01 0zM16 9a2 2 0 1 0 0.01 0zM6 19l2-3.500h8l2 3.500",
+                      tip: qsTr("Your music and lists (1)") },
                     { id: "radio", name: qsTr("Radio"), go: "radio", glyph: 0xf012, tip: qsTr("Radio (9)") },
                     { id: "book", name: qsTr("Book"), go: "books", glyph: 0xf02d, tip: qsTr("Books (8)") }
                 ]
-                Row {
-                    id: tabRow
-                    anchors { fill: parent; margins: 8; topMargin: 9 }
-                    spacing: 6
-                    Repeater {
-                        model: tabs.kinds
-                        delegate: Rectangle {
-                            id: tab
-                            required property var modelData
-                            readonly property bool on: win.section === modelData.id
-                            readonly property color ink: on ? pal.ink : pal.soft
-                            objectName: "tab-" + modelData.id
-                            width: (tabRow.width - tabRow.spacing * (tabs.kinds.length - 1)) / tabs.kinds.length
-                            height: tabRow.height
-                            radius: Math.min(6, theme.radius)
-                            color: on ? pal.bg2 : tabArea.containsMouse ? pal.bg1 : "transparent"
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 7
-                                LineIcon {
-                                    visible: tab.modelData.glyph === 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: tab.ink
-                                    path: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 9a2 2 0 1 0 0.01 0zM16 9a2 2 0 1 0 0.01 0zM6 19l2-3.500h8l2 3.500"
-                                }
-                                Text {
-                                    textFormat: Text.PlainText
-                                    visible: tab.modelData.glyph !== 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: String.fromCharCode(tab.modelData.glyph)
-                                    font.family: win.glyphs
-                                    font.pixelSize: 16
-                                    color: tab.ink
-                                }
-                                Text {
-                                    textFormat: Text.PlainText
-                                    visible: implicitWidth + 40 <= tab.width
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: tab.modelData.name
-                                    font.pixelSize: 13
-                                    color: tab.ink
-                                }
-                            }
-                            MouseArea { id: tabArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                        onClicked: win.show(tab.modelData.go) }
-                            ToolTip.visible: tabArea.containsMouse
-                            ToolTip.delay: 450
-                            ToolTip.text: tab.modelData.tip
-                        }
+                items: all.filter(k => win.shown[k.id]).concat(win.pages.map(p => ({ id: "page:" + p.id, name: p.name, go: "page:" + p.id, glyph: p.glyph || 0xf12e, tip: p.name })))
+                current: win.section
+                pal: win.colours
+                iconFont: win.glyphs
+                corner: Math.min(6, theme.radius)
+                onChosen: go => win.show(go)
+            }
+
+            Rectangle {
+                visible: win.wide
+                x: win.listLeft
+                width: 1
+                anchors { top: parent.top; bottom: tabs.top }
+                color: pal.line
+            }
+            Ui.SectionHeader {
+                id: sideHeader
+                visible: win.wide
+                anchors { top: controls.bottom; left: parent.left; topMargin: 4 }
+                width: win.listLeft
+                height: 30
+                pal: win.colours
+                text: win.deck === "radio" ? qsTr("On this station") : win.deck === "book" ? qsTr("Chapters") : qsTr("Up next")
+            }
+            Text {
+                textFormat: Text.PlainText
+                visible: win.wide && sideList.count === 0
+                anchors { top: sideHeader.bottom; left: parent.left; topMargin: 16; leftMargin: 24 }
+                width: win.listLeft - 48
+                wrapMode: Text.WordWrap
+                text: win.deck === "radio" ? (player.stationSilent ? qsTr("This station doesn't send song names") : qsTr("Nothing heard yet")) : win.deck === "book" ? qsTr("Open or listen to see its chapters") : qsTr("Nothing is queued")
+                color: pal.dim
+                font.pixelSize: 13
+            }
+            ListView {
+                id: sideList
+                objectName: "sideList"
+                visible: win.wide
+                anchors { top: sideHeader.bottom; left: parent.left; bottom: bar.top; topMargin: 4 }
+                width: win.listLeft
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: win.sideRows
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Ui.ListRow {
+                    id: side
+                    required property var modelData
+                    width: ListView.view.width
+                    pal: win.colours
+                    metaFont: win.glyphs
+                    name: modelData.name
+                    meta: modelData.meta
+                    on: modelData.on
+                    onClicked: win.sidePick(modelData)
+                    RowButton {
+                        objectName: "sideKeep"
+                        visible: !!side.modelData.keep
+                        glyph: 0xf08a
+                        tip: qsTr("Keep this song")
+                        onClicked: win.sideKeep(side.modelData.name)
                     }
                 }
             }
@@ -2641,6 +2910,7 @@ ApplicationWindow {
                     topMargin: 8
                     left: parent.left
                     right: parent.right
+                    leftMargin: win.listLeft
                     bottom: bar.top
                 }
                 clip: true
@@ -2660,7 +2930,7 @@ ApplicationWindow {
                     z: 20
                     x: 10
                     width: list.width - 20
-                    height: 44
+                    height: 40
                     y: Math.max(0, Math.min(list.height - height, list.dragY - height / 2))
                     radius: Math.min(8, theme.radius)
                     color: pal.bg2
@@ -2699,13 +2969,13 @@ ApplicationWindow {
                 preferredHighlightEnd: height
                 ScrollBar.vertical: ScrollBar {}
 
-                delegate: Rectangle {
+                delegate: Ui.RowFrame {
                     id: row
                     required property var modelData
                     required property int index
-                    readonly property bool opens: modelData.kind === "collection" || modelData.kind === "folder" || modelData.kind === "tag" || modelData.kind === "channel"
+                    readonly property bool opens: modelData.kind === "show" || modelData.kind === "collection" || modelData.kind === "folder" || modelData.kind === "tag" || modelData.kind === "channel"
                                                   || modelData.kind === "browse" || modelData.kind === "country" || modelData.kind === "link"
-                                                  || modelData.kind === "action"
+                                                  || modelData.kind === "action" || (modelData.kind === "entry" && modelData.folder)
                     readonly property bool quiet: modelData.kind === "header" || modelData.kind === "hint"
                     readonly property bool isImport: modelData.kind === "import"
                     readonly property bool isBook: modelData.kind === "book"
@@ -2715,6 +2985,8 @@ ApplicationWindow {
                     readonly property bool isPlaying: modelData.current !== undefined ? modelData.current
                                                       : (modelData.kind === "song" && (modelData.path || "") !== "" && player.path === modelData.path)
                     readonly property bool here: ListView.isCurrentItem
+                    pal: win.colours
+                    chosen: here
                     readonly property var saving: downloads.active[modelData.path]
                     // Inside an open folder: one step in for each level.
                     readonly property int indent: (modelData.depth || 0) * 20
@@ -2734,44 +3006,31 @@ ApplicationWindow {
                         const genre = names.find(n => n !== "" && !win.serviceTags.includes(n))
                         return [service, genre].filter(n => !!n)
                     }
-                    readonly property string words: win.width < 460 ? "" : mine.filter(t => !win.serviceTags.includes(win.tagIcon(t))).join(" · ")
+                    readonly property string words: mine.filter(t => !win.serviceTags.includes(win.tagIcon(t))).join(" · ")
                     readonly property int iconRoom: modelData.kind === "song" && icons.length > 0 ? icons.length * 19 : 0
                     readonly property bool pictured: (modelData.kind === "song" || modelData.kind === "folder" || modelData.kind === "book") && (modelData.path || "") !== ""
-                                                     && !(modelData.path || "").startsWith("web:")
+                                                     && !(modelData.path || "").startsWith("web:") && !(modelData.path || "").startsWith("ext:")
 
                     width: ListView.view.width
-                    height: modelData.kind === "header" ? 30 : pictured ? 44 : 34
-                    color: !quiet && (here || hovered) ? pal.bg1 : "transparent"
+                    height: modelData.kind === "header" ? 30 : 40
                     // Not for the user: faded, still there to take back.
                     readonly property bool nope: modelData.kind === "song" && win.isNotForMe(modelData)
                     opacity: list.dragFrom === index ? 0 : nope && !here && !hovered ? 0.45 : 1
 
                     // A book: filled as far as it is read, as a chapter's row
                     // in the reader (aqua once it is finished).
-                    Rectangle {
+                    Ui.RowFill {
                         visible: row.isBook && (row.modelData.progress || 0) > 0
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                        width: parent.width * Math.max(0, Math.min(1, row.modelData.progress || 0))
+                        share: row.modelData.progress || 0
                         color: (row.modelData.progress || 0) >= 0.995 ? pal.aqua : pal.accent
                         opacity: (row.modelData.progress || 0) >= 0.995 ? 0.14 : 0.18
                     }
 
-                    // A section heading: its name, then a line to the edge.
-                    Text {
-                        textFormat: Text.PlainText
-                        id: headerText
+                    Ui.SectionHeader {
                         visible: row.modelData.kind === "header"
-                        anchors { left: parent.left; bottom: parent.bottom; leftMargin: 24; bottomMargin: 6 }
-                        text: row.modelData.name
-                        color: pal.dim
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                    }
-                    Rectangle {
-                        visible: row.modelData.kind === "header"
-                        anchors { left: headerText.right; right: parent.right; verticalCenter: headerText.verticalCenter; leftMargin: 10; rightMargin: 24 }
-                        height: 1
-                        color: pal.line
+                        anchors.fill: parent
+                        text: visible ? row.modelData.name : ""
+                        pal: win.colours
                     }
                     // A hint, or something wrong to tell.
                     Text {
@@ -2787,10 +3046,9 @@ ApplicationWindow {
                     }
 
                     // Playing: an accent sweep that moves along with the song.
-                    Rectangle {
+                    Ui.RowFill {
                         visible: row.isPlaying && !player.loading && !player.live
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                        width: parent.width * (player.duration > 0 ? Math.min(1, player.position / player.duration) : 0)
+                        share: player.duration > 0 ? player.position / player.duration : 0
                         color: pal.accent
                         opacity: 0.12
                     }
@@ -2810,14 +3068,12 @@ ApplicationWindow {
                         }
                     }
                     // Saving into the library: a fill that grows with it.
-                    Rectangle {
+                    Ui.RowFill {
                         visible: row.saving !== undefined
-                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                        width: parent.width * Math.max(0.04, Math.min(1, (row.saving || 0) / 100))
+                        share: Math.max(0.04, (row.saving || 0) / 100)
                         color: pal.aqua
                         opacity: 0.20
                     }
-                    Rectangle { anchors.left: parent.left; width: 2; height: parent.height; color: row.here && !row.quiet ? pal.accent : "transparent" }
                     // A folder without its own picture: four of its songs'.
                     readonly property var mosaic: row.pictured && row.modelData.kind === "folder" && row.sourceName === "" ? covers.mosaicOf(row.modelData.path) : []
                     Picture {
@@ -2883,6 +3139,7 @@ ApplicationWindow {
                     }
                     Text {
                         textFormat: Text.PlainText
+                        id: rowName
                         anchors {
                             left: parent.left; right: rowActions.visible ? rowActions.left : countText.left; verticalCenter: parent.verticalCenter
                             leftMargin: row.indent + (row.opens || row.isImport ? 46 : row.modelData.status !== undefined ? 44 : 26) + (row.pictured ? 40 : 0) + row.iconRoom
@@ -2919,12 +3176,16 @@ ApplicationWindow {
                         textFormat: Text.PlainText
                         id: countText
                         anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 24 }
-                        visible: !row.quiet && !rowActions.visible
+                        visible: !row.quiet && !rowActions.visible && width > 24
+                        readonly property bool hint: ["channel", "browse", "link", "action"].includes(row.modelData.kind) || (row.words !== "" && !row.opens)
+                        width: hint ? Math.min(implicitWidth, Math.max(0, row.width - rowName.x - rowName.implicitWidth - 34)) : implicitWidth
+                        elide: Text.ElideRight
                         text: row.saving !== undefined ? (row.saving < 0 ? "…" : row.saving + "%")
                               : row.modelData.kind === "list" ? qsTr("%Ln songs", "", row.modelData.songs)
                               : row.modelData.kind === "channel" || row.modelData.kind === "browse" || row.modelData.kind === "link"
                                 || row.modelData.kind === "action" ? (row.modelData.source || "")
                               : row.modelData.genre ? ""
+                              : row.modelData.detail !== undefined ? row.modelData.detail
                               : row.opens ? String(row.modelData.songs || 0)
                               : row.words !== "" ? row.words
                               : row.isImport ? row.modelData.found + " / " + row.modelData.songs
@@ -3004,8 +3265,8 @@ ApplicationWindow {
                         }
                     }
                     // What the row can do, as buttons: on the chosen row and
-                    // under the pointer, in place of its count. Each says its
-                    // key; ⋯ opens the rest. A song being saved shows how far
+                    // under the pointer, in place of its count. Two at most, each
+                    // saying its key; ⋯ opens the rest. A song being saved shows how far
                     // instead.
                     Row {
                         id: rowActions
@@ -3014,10 +3275,10 @@ ApplicationWindow {
                         anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 16 }
                         spacing: 2
                         Repeater {
-                            model: rowActions.actions.filter(a => a.glyph > 0).slice(0, 5)
+                            model: rowActions.actions.filter(a => a.glyph > 0).slice(0, 2)
                             delegate: RowButton {
                                 required property var modelData
-                                objectName: modelData.id === "save" ? "downloadButton" : "rowAction-" + modelData.id
+                                objectName: "rowAction-" + modelData.id
                                 glyph: modelData.glyph
                                 tip: modelData.name + (modelData.key !== "" ? "  (" + modelData.key + ")" : "")
                                 lit: modelData.id === "like" && modelData.glyph === 0xf004
@@ -3034,10 +3295,6 @@ ApplicationWindow {
                             }
                         }
                     }
-                    // Under the pointer, its buttons too (a handler sees the
-                    // pointer whatever lies over it).
-                    HoverHandler { id: rowHover; enabled: !row.quiet }
-                    readonly property bool hovered: rowHover.hovered
                 }
             }
 
@@ -3054,7 +3311,8 @@ ApplicationWindow {
                 visible: list.count === 0 && (win.view !== "library" || !library.loading) && !(win.view === "radio" && radio.searching)
                          && !(win.onlineView && online.searching[win.view] === true)
                          && !(win.view === "radio" && radio.searching)
-                text: win.view === "radio"
+                text: win.addonPage ? (win.addonPage.source.message || qsTr("Nothing here"))
+                      : win.view === "radio"
                       ? (radio.error !== "" ? qsTr("The search didn't work: %1").arg(radio.error)
                          : radio.searched ? qsTr("Nothing matches")
                          : qsTr("No stations yet. Press / and type a name or a genre, like jazz or lofi; F keeps one as a favourite."))
@@ -3066,6 +3324,7 @@ ApplicationWindow {
                       : win.view === "search"
                       ? (search.query.trim() === "" ? qsTr("Type to search. Words, #tag, folder:name and genre:name narrow it down.")
                                                     : qsTr("Nothing matches"))
+                      : win.view === "kept" ? qsTr("Nothing kept yet. While a station plays, press M, or the heart beside a song’s name.")
                       : win.view === "queue" ? qsTr("Nothing up next. Press A on a song or folder to add it.")
                       : win.view === "books" ? (books.scanning ? qsTr("Looking for books…")
                                                                : qsTr("No books yet. Put EPUB, PDF or text files in %1.").arg(books.folder))
@@ -3296,6 +3555,9 @@ ApplicationWindow {
         property var actions: []
         property string title: ""
         property int pick: 0
+        property real askY: 0    // where it was asked for
+        y: askY + implicitHeight <= win.height - 8 ? Math.max(8, askY)
+           : Math.max(8, Math.min(askY, win.height - 8) - implicitHeight)
         width: 290
         padding: 6
         focus: true
@@ -3308,7 +3570,7 @@ ApplicationWindow {
         }
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
         onOpened: { pick = 0; menuKeys.forceActiveFocus() }
-        onClosed: list.forceActiveFocus()
+        onClosed: settings.opened ? settingsKeys.forceActiveFocus() : list.forceActiveFocus()
         function run(i) {
             const a = actions[i]
             close()
@@ -3388,33 +3650,40 @@ ApplicationWindow {
     }
 
     // Settings in four groups, as the bottom bar has them, and General.
-    Popup {
+    Ui.Panel {
         id: settings
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "settings"
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(460, win.width - 24)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle { color: pal.bg1; radius: Math.min(8, theme.radius); border.color: pal.line; border.width: 1 }
-        // Over the same near-solid veil as songbook-shell's settings.
-        Overlay.modal: Rectangle { color: Qt.rgba(pal.bg.r, pal.bg.g, pal.bg.b, 0.97) }
+        readonly property bool narrow: win.width < 560
+        width: Math.min(narrow ? 460 : 660, win.width - 24)
         // ↑ ↓ choose a row, ← → or Enter change it; Tab goes to the next group.
         property int tab: 0
         property int row: -1
         property string said: ""
+        property bool toGuide: false       // the guide, once this is closed
+        // The menu: General first, the three parts, a page for each add-on
+        // that is on, then all of them. tab: 0 Song, 1 Radio, 2 Book,
+        // 3 General, 4 all add-ons, 5 one add-on's (addonId).
+        property string addonId: ""
+        property bool inMenu: false        // a narrow window shows the menu first
+        property string sure: ""           // the add-on "Remove" was pressed for once
+        readonly property var entries: menuEntries()
         property bool typingSize: false    // the cache size is being typed in
         property int stamp: 0              // bumped when a saved choice changes
         onOpened: {
             tab = win.deck === "radio" ? 1 : win.deck === "book" ? 2 : 0
-            row = -1; said = ""; typingSize = false
+            row = -1; said = ""; sure = ""; typingSize = false
+            inMenu = narrow
             settingsKeys.forceActiveFocus()
         }
-        onClosed: list.forceActiveFocus()
-        onTabChanged: { row = -1; said = ""; page.contentY = 0 }
-        onAboutToShow: if (typeof shortcut !== "undefined") shortcut.check()
+        onClosed: { win.keysToList(); if (toGuide) { toGuide = false; Qt.callLater(guidePage.open) } }
+        onTabChanged: { row = -1; said = ""; sure = ""; inMenu = false; page.contentY = 0 }
+        onAddonIdChanged: { row = -1; said = ""; sure = ""; page.contentY = 0 }
+        onAboutToShow: {
+            if (typeof shortcut !== "undefined") shortcut.check()
+            if (typeof addons !== "undefined") addons.reload()
+        }
         Connections { target: prefs; function onChanged() { settings.stamp++ } }
 
         readonly property var seconds: [5, 10, 15, 30, 60]
@@ -3554,6 +3823,13 @@ ApplicationWindow {
                     meanings.push(chips(qsTr("Look up"), [qsTr("Auto"), qsTr("Online"), qsTr("Offline")], Math.max(0, sources.indexOf(dictionary.source)),
                                         i => dictionary.source = sources[i], qsTr("Offline keeps the word here")))
                 }
+                if (dictionary.downloadMb !== undefined) {
+                    const got = dictionary.offlineInstalled, coming = dictionary.downloading >= 0
+                    meanings.push(link(qsTr("Offline dictionary (English)"),
+                                       coming ? dictionary.downloading + "%" : got ? qsTr("Delete") : qsTr("Download"),
+                                       () => { if (dictionary.downloading >= 0) return; got ? dictionary.removeOffline() : dictionary.downloadOffline() },
+                                       dictionary.downloadError !== "" ? dictionary.downloadError : got ? "" : qsTr("%1 MB").arg(dictionary.downloadMb)))
+                }
                 out.push(...head(qsTr("Word meanings"), meanings))
             }
             return out
@@ -3567,7 +3843,19 @@ ApplicationWindow {
             const side = chips(qsTr("Side"), [qsTr("Left"), qsTr("Right")], saved("window/side", "right") === "left" ? 0 : 1,
                                i => prefs.setValue("window/side", i === 0 ? "left" : "right"))
             side.name = "window/side"
-            out.push(...head(qsTr("Window"), [openAs, side, info(qsTr("Theme"), qsTr("Following your Omarchy theme"))]))
+            const wide = []
+            if (saved("window/openAs", "card") === "panel") {
+                const now = Math.max(360, Math.min(900, Number(saved("panel/width", 360)) || 360))
+                const set = v => { prefs.setValue("panel/width", Math.max(360, Math.min(900, v))); stamp++ }
+                const row = stepper(qsTr("Side panel width"), String(now), () => set(now - 20), () => set(now + 20),
+                                    text => set(parseInt(text) || now), qsTr("360 at the narrowest, 900 at the widest"))
+                row.name = "panelWidth"
+                wide.push(row)
+            }
+            out.push(...head(qsTr("Window"), [openAs, side, ...wide, info(qsTr("Theme"), qsTr("Following your Omarchy theme"))]))
+            if (typeof unguarded !== "undefined" && unguarded)
+                out.push(...head(qsTr("Network"), [info(qsTr("Your proxy is used"),
+                    qsTr("so Songbook can't check that stations and links don't lead to devices on your home network"))]))
             if (typeof sound !== "undefined")
                 out.push(...head(qsTr("Sound"), [
                     toggle(qsTr("Pause when headphones unplug"), sound.pauseOnUnplug, v => sound.pauseOnUnplug = v),
@@ -3578,8 +3866,14 @@ ApplicationWindow {
                     toggle(qsTr("Sleep timer fades out"), comfort.sleepFade, v => comfort.sleepFade = v),
                     toggle(qsTr("Notice when the song changes"), comfort.notify, v => comfort.notify = v),
                     toggle(qsTr("Song title on the bar"), comfort.barTitle, v => comfort.barTitle = v, qsTr("beside Songbook's icon")),
-                    link(qsTr("First steps"), qsTr("Show"), () => { settings.close(); tour.open() })
+                    link(qsTr("First steps"), qsTr("Show"), () => { settings.close(); tour.open() }),
+                    link(qsTr("Guide"), qsTr("Open"), () => { settings.toGuide = true; settings.close() })
                 ]))
+            const part = (id, label) => toggle(label, win.shown[id], v => {
+                if (!win.setShown(id, v))
+                    said = qsTr("One of Song, Radio and Book stays on")
+            })
+            out.push(...head(qsTr("Bottom row"), [part("song", qsTr("Song")), part("radio", qsTr("Radio")), part("book", qsTr("Book"))]))
             const keys = []
             if (typeof shortcut !== "undefined" && shortcut.state !== "")
                 keys.push(link(qsTr("Super + M opens Songbook"),
@@ -3602,7 +3896,130 @@ ApplicationWindow {
             }
             return out
         }
-        readonly property var rows: tab === 0 ? songRows() : tab === 1 ? radioRows() : tab === 2 ? bookRows() : generalRows()
+        // Every add-on: the built-in ones, then the folders in the add-ons folder.
+        function addonList() {
+            const out = [
+                { id: "ai", name: qsTr("AI control"),
+                  note: qsTr("an assistant you connect can see your library’s names, play them, add to lists and tags, and change settings"),
+                  on: stamp >= 0 && win.flag("addons/ai", false), set: v => prefs.setValue("addons/ai", v) }
+            ]
+            const folders = typeof addons !== "undefined" && addons.all ? addons.all : []
+            return out.concat(folders.map(a => ({ id: "x:" + a.id, folder: a.id, name: a.name, error: a.error,
+                note: (a.about !== "" ? a.about + " · " : "") + qsTr("asks %1").arg(a.hosts), on: a.on,
+                set: v => addons.setOn(a.id, v), info: a })))
+        }
+        function menuEntries() {
+            const fixed = [[3, qsTr("General")], [0, qsTr("Song")], [1, qsTr("Radio")], [2, qsTr("Book")]]
+                .map(t => ({ tab: t[0], id: "", label: t[1] }))
+            const on = addonList().filter(a => a.on && !a.error).map(a => ({ tab: 5, id: a.id, label: a.name }))
+            if (on.length)
+                on[0].head = qsTr("Add-ons")
+            const all = { tab: 4, id: "", label: qsTr("All add-ons") }
+            if (!on.length)
+                all.head = qsTr("Add-ons")
+            return fixed.concat(on, [all])
+        }
+        // Where the menu's mark is: a switched-off add-on's page is under All.
+        function at() {
+            const i = entries.findIndex(e => e.tab === tab && (tab !== 5 || e.id === addonId))
+            return i < 0 ? entries.length - 1 : i
+        }
+        function goTo(to, id) {
+            addonId = id || ""
+            tab = to
+            inMenu = false
+        }
+        function step(by) {
+            const menu = inMenu
+            const e = entries[(at() + by + entries.length) % entries.length]
+            goTo(e.tab, e.id)
+            inMenu = menu
+        }
+        function removeAddon(folder) {
+            if (sure !== folder) {
+                sure = folder
+                return
+            }
+            if (addons.remove(folder))
+                goTo(4)
+            else
+                said = qsTr("Couldn't move it to the Trash")
+        }
+        function updateAddon(from) {
+            addonBox.pending = from
+            addonBox.open()
+        }
+        // Right-click, or M, on an add-on: what can be done with it.
+        function askAddon(id, x, y) {
+            const a = addonList().find(p => p.id === id)
+            if (!a)
+                return
+            const actions = [{ name: qsTr("Open its settings"), key: "", run: () => goTo(5, id) }]
+            if (a.info && a.info.from)
+                actions.push({ name: qsTr("Update…"), key: "", run: () => updateAddon(a.info.from) })
+            if (!a.error)
+                actions.push({ name: a.on ? qsTr("Switch off") : qsTr("Switch on"), key: "", run: () => a.set(!a.on) })
+            if (a.folder)
+                actions.push({ name: qsTr("Remove…"), key: "", run: () => { goTo(5, id); sure = a.folder } })
+            rowMenu.title = a.name
+            rowMenu.actions = actions
+            rowMenu.x = Math.max(8, Math.min(x, win.width - rowMenu.width - 8))
+            rowMenu.askY = y
+            rowMenu.open()
+        }
+        // One add-on's own page.
+        function onePage(id) {
+            const a = addonList().find(p => p.id === id)
+            if (!a)
+                return addonRows()
+            const out = []
+            if (a.error)
+                out.push(info(qsTr("Can't be used"), a.error))
+            else {
+                const on = toggle(qsTr("On"), a.on, a.set, id === "ai" ? a.note : qsTr("adds a button to the bottom row"))
+                on.name = "addonOn"
+                out.push(on)
+            }
+            if (id === "ai") {
+                const connect = link(qsTr("Connect an assistant"), qsTr("Copy"), () => {
+                    copier.text = "songbook mcp"
+                    copier.selectAll()
+                    copier.copy()
+                    said = qsTr("Copied")
+                }, qsTr("add “songbook mcp” as an MCP server in the assistant"))
+                connect.name = "aiCopy"
+                out.push(connect, info(qsTr("It cannot"), qsTr("delete or download")))
+            } else {
+                const i = a.info
+                if (!a.error)
+                    out.push(info(qsTr("About"), [i.about, i.version ? qsTr("version %1").arg(i.version) : ""].filter(t => t).join(" · ")),
+                             info(qsTr("Websites it asks"), i.hosts))
+                if (i.from)
+                    out.push(link(qsTr("Added from"), qsTr("Update…"), () => updateAddon(i.from), i.from))
+                const gone = link(qsTr("Remove"), sure === a.folder ? qsTr("Remove it?") : qsTr("Remove…"), () => removeAddon(a.folder),
+                                  qsTr("its folder goes to the Trash"))
+                gone.name = "addonRemove"
+                out.push(gone)
+            }
+            return head(a.name, out)
+        }
+        function addonRows() {
+            const all = addonList()
+            const out = all.map(a => {
+                const r = a.error ? link(a.name, "", () => goTo(5, a.id), a.error) : toggle(a.name, a.on, a.set, a.note)
+                r.addon = a.id
+                return r
+            })
+            if (typeof addons !== "undefined") {
+                if (addons.all !== undefined) {
+                    const manage = link(qsTr("Add an add-on…"), qsTr("Open"), () => addonBox.open(), qsTr("from a link someone shared, or a folder"))
+                    manage.name = "addonManage"
+                    out.push(manage)
+                }
+            }
+            return head(qsTr("All add-ons"), out)
+        }
+        readonly property var rows: tab === 0 ? songRows() : tab === 1 ? radioRows() : tab === 2 ? bookRows() : tab === 3 ? generalRows() : tab === 5 ? onePage(addonId) : addonRows()
 
         function change(i, by) {
             row = i
@@ -3662,21 +4079,34 @@ ApplicationWindow {
         contentItem: Item {
             id: settingsKeys
             objectName: "radioSettings"
-            implicitHeight: Math.min(heading.height + 10 + body.height, win.height - 80)
+            implicitHeight: Math.min(600, win.height - 80)
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
+            TextEdit { id: copier; visible: false }
             Keys.onPressed: event => {
                 const k = event.key
-                if (k === Qt.Key_Down || k === Qt.Key_J) settings.choose(1)
+                const enter = k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space
+                if (k === Qt.Key_Tab) settings.step(1)
+                else if (k === Qt.Key_Backtab) settings.step(-1)
+                else if (settings.narrow && settings.inMenu) {
+                    if (k === Qt.Key_Down || k === Qt.Key_J) settings.step(1)
+                    else if (k === Qt.Key_Up || k === Qt.Key_K) settings.step(-1)
+                    else if (enter || k === Qt.Key_Right) settings.inMenu = false
+                    else return
+                }
+                else if (settings.narrow && (k === Qt.Key_Escape || k === Qt.Key_Backspace || (k === Qt.Key_Left && settings.row < 0)))
+                    settings.inMenu = true
+                else if (k === Qt.Key_Down || k === Qt.Key_J) settings.choose(1)
                 else if (k === Qt.Key_Up || k === Qt.Key_K) settings.choose(-1)
-                else if (k === Qt.Key_Tab) settings.tab = (settings.tab + 1) % 4
-                else if (k === Qt.Key_Backtab) settings.tab = (settings.tab + 3) % 4
-                else if (k === Qt.Key_Right || k === Qt.Key_Left) {
+                else if ((k === Qt.Key_M || k === Qt.Key_Menu) && (settings.rows[settings.row] || {}).addon) {
+                    const p = lines.itemAt(settings.row).mapToItem(null, 24, 24)
+                    settings.askAddon(settings.rows[settings.row].addon, p.x, p.y)
+                } else if (k === Qt.Key_Right || k === Qt.Key_Left) {
                     if (settings.row < 0)
-                        settings.tab = (settings.tab + (k === Qt.Key_Right ? 1 : 3)) % 4
+                        settings.step(k === Qt.Key_Right ? 1 : -1)
                     else
                         settings.change(settings.row, k === Qt.Key_Right ? 1 : -1)
-                } else if ((k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) && settings.row >= 0)
+                } else if (enter && settings.row >= 0)
                     settings.change(settings.row, 1)
                 else return
                 event.accepted = true
@@ -3685,37 +4115,83 @@ ApplicationWindow {
                 id: heading
                 width: parent.width
                 spacing: 10
-                Text { textFormat: Text.PlainText; text: qsTr("Settings"); color: pal.ink; font.pixelSize: 14; font.weight: Font.Medium }
-                Row {
-                    width: parent.width
-                    spacing: 4
-                    Repeater {
-                        model: [qsTr("Song"), qsTr("Radio"), qsTr("Book"), qsTr("General")]
-                        delegate: Rectangle {
-                            required property string modelData
-                            required property int index
-                            objectName: "settingsTab-" + index
-                            width: (heading.width - 12) / 4
-                            height: 30
-                            radius: Math.min(6, theme.radius)
-                            color: settings.tab === index ? pal.bg2 : "transparent"
-                            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: modelData; font.pixelSize: 12
-                                   color: settings.tab === index ? pal.ink : pal.dim }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: settings.tab = index }
-                        }
-                    }
+                Text {
+                    objectName: "settingsTitle"
+                    readonly property bool back: settings.narrow && !settings.inMenu
+                    textFormat: Text.PlainText
+                    text: (back ? "‹  " : "") + qsTr("Settings")
+                    color: pal.ink; font.pixelSize: 14; font.weight: Font.Medium
+                    MouseArea { anchors.fill: parent; anchors.margins: -6; enabled: parent.back; cursorShape: Qt.PointingHandCursor; onClicked: settings.inMenu = true }
                 }
                 Rectangle { width: parent.width; height: 1; color: pal.line }
             }
             Flickable {
+                id: side
+                objectName: "settingsMenu"
+                visible: !settings.narrow || settings.inMenu
+                anchors { top: heading.bottom; topMargin: 10; left: parent.left; bottom: parent.bottom }
+                width: settings.narrow ? parent.width : 150
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                contentHeight: sideBody.height
+                Column {
+                    id: sideBody
+                    width: side.width
+                    spacing: 2
+                    Repeater {
+                        model: settings.entries.length
+                        delegate: Column {
+                            id: entry
+                            required property int index
+                            readonly property var item: settings.entries[index] || ({ tab: 3, id: "", label: "" })
+                            width: sideBody.width
+                            Text { textFormat: Text.PlainText; visible: !!entry.item.head; text: entry.item.head || ""; color: pal.dim; font.pixelSize: 11; leftPadding: 8; topPadding: 8; bottomPadding: 2 }
+                            Rectangle {
+                                objectName: "settingsTab-" + (entry.item.tab === 5 ? entry.item.id : entry.item.tab)
+                                width: parent.width
+                                height: 30
+                                radius: Math.min(5, theme.radius)
+                                color: settings.at() === entry.index || over.containsMouse ? pal.bg2 : "transparent"
+                                Text {
+                                    anchors { left: parent.left; leftMargin: 8; right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
+                                    textFormat: Text.PlainText; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft
+                                    text: entry.item.label; color: pal.ink; font.pixelSize: 12
+                                }
+                                Text { visible: settings.narrow; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                       textFormat: Text.PlainText; text: "›"; color: pal.dim; font.pixelSize: 15 }
+                                MouseArea {
+                                    id: over
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        if (mouse.button === Qt.RightButton && entry.item.id !== "") {
+                                            const p = mapToItem(null, mouse.x, mouse.y)
+                                            settings.askAddon(entry.item.id, p.x, p.y)
+                                        } else {
+                                            settings.goTo(entry.item.tab, entry.item.id)
+                                        }
+                                        settingsKeys.forceActiveFocus()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { id: divider; visible: !settings.narrow; anchors { top: side.top; bottom: parent.bottom; left: side.right; leftMargin: 8 } width: 1; color: pal.line }
+            Flickable {
                 id: page
-                anchors { top: heading.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: parent.bottom }
+                visible: !settings.narrow || !settings.inMenu
+                anchors { top: heading.bottom; topMargin: 10; left: settings.narrow ? parent.left : divider.right; leftMargin: settings.narrow ? 0 : 8
+                          right: parent.right; bottom: parent.bottom }
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 contentHeight: body.height
+                ScrollBar.vertical: ScrollBar { policy: page.contentHeight > page.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 Column {
                     id: body
-                    width: page.width
+                    width: page.width - (page.contentHeight > page.height ? 10 : 0)
                     spacing: 2
                     Repeater {
                         id: lines
@@ -3737,7 +4213,16 @@ ApplicationWindow {
                                     id: area
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: if (line.item.kind !== "chips" && line.item.kind !== "stepper") settings.change(line.index, 1)
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        if (mouse.button === Qt.RightButton) {
+                                            const p = mapToItem(null, mouse.x, mouse.y)
+                                            if (line.item.addon)
+                                                settings.askAddon(line.item.addon, p.x, p.y)
+                                        } else if (line.item.kind !== "chips" && line.item.kind !== "stepper") {
+                                            settings.change(line.index, 1)
+                                        }
+                                    }
                                 }
                                 Column {
                                     id: words
@@ -3756,17 +4241,13 @@ ApplicationWindow {
                                     readonly property var shown: ({ "switch": knob, chips: picks, stepper: steps, link: action, input: field })[line.item.kind]
                                     width: shown ? shown.width : 0
                                     height: shown ? shown.height : 0
-                                    Rectangle {
+                                    Ui.Switch {
                                         id: knob
                                         visible: line.item.kind === "switch"
                                         width: visible ? 34 : 0
                                         height: visible ? 20 : 0
-                                        radius: height / 2
-                                        color: line.item.on ? pal.accent : pal.bg2
-                                        border.color: pal.line
-                                        Rectangle { width: 14; height: 14; radius: 7; y: 3; x: line.item.on ? 17 : 3
-                                                    color: line.item.on ? pal.bg : pal.dim; visible: parent.visible
-                                                    Behavior on x { NumberAnimation { duration: 120 } } }
+                                        pal: win.colours
+                                        on: !!line.item.on
                                     }
                                     Row {
                                         id: picks
@@ -3774,48 +4255,30 @@ ApplicationWindow {
                                         spacing: 4
                                         Repeater {
                                             model: line.item.kind === "chips" ? line.item.names : []
-                                            delegate: Rectangle {
+                                            delegate: Ui.Button {
                                                 required property string modelData
                                                 required property int index
-                                                width: chip.implicitWidth + 16
-                                                height: 22
-                                                radius: Math.min(5, theme.radius)
-                                                color: line.item.chosen === index ? pal.accent : pal.bg2
-                                                Text { textFormat: Text.PlainText; id: chip; anchors.centerIn: parent; text: modelData; font.pixelSize: 12
-                                                       color: line.item.chosen === index ? pal.bg : pal.ink }
-                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                            onClicked: { settings.row = line.index; line.item.pick(index) } }
+                                                height: 28
+                                                corner: Math.min(5, theme.radius)
+                                                pal: win.colours
+                                                text: modelData
+                                                chosen: line.item.chosen === index
+                                                onClicked: { settings.row = line.index; line.item.pick(index) }
                                             }
                                         }
                                     }
-                                    Row {
+                                    Ui.Stepper {
                                         id: steps
                                         visible: line.item.kind === "stepper"
-                                        spacing: 8
-                                        Rectangle {
-                                            width: 22; height: 22; radius: Math.min(5, theme.radius); color: pal.bg2
-                                            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "−"; color: pal.ink; font.pixelSize: 14 }
-                                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: line.item.less() }
-                                        }
-                                        TextInput {
-                                            objectName: line.item.kind === "stepper" ? line.item.name || "" : ""
-                                            width: 40
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            horizontalAlignment: TextInput.AlignHCenter
-                                            readOnly: !line.item.type
-                                            text: line.item.kind === "stepper" ? line.item.value : ""
-                                            color: pal.ink
-                                            font.pixelSize: 12
-                                            selectByMouse: true
-                                            onEditingFinished: if (line.item.type) line.item.type(text)
-                                            Keys.onEscapePressed: settingsKeys.forceActiveFocus()
-                                            onAccepted: settingsKeys.forceActiveFocus()
-                                        }
-                                        Rectangle {
-                                            width: 22; height: 22; radius: Math.min(5, theme.radius); color: pal.bg2
-                                            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "+"; color: pal.ink; font.pixelSize: 14 }
-                                            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: line.item.more() }
-                                        }
+                                        pal: win.colours
+                                        corner: Math.min(5, theme.radius)
+                                        value: line.item.kind === "stepper" ? line.item.value : ""
+                                        editable: !!line.item.type
+                                        inputName: line.item.kind === "stepper" ? line.item.name || "" : ""
+                                        onLess: line.item.less()
+                                        onMore: line.item.more()
+                                        onTyped: text => line.item.type(text)
+                                        onDone: settingsKeys.forceActiveFocus()
                                     }
                                     Text {
                                         textFormat: Text.PlainText
@@ -3863,82 +4326,69 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                     Text { textFormat: Text.PlainText; width: parent.width; wrapMode: Text.Wrap; topPadding: 8; color: pal.dim; font.pixelSize: 11
-                           text: qsTr("↑ ↓ choose, ← → change · Tab next group · Esc closes") }
+                           text: settings.narrow ? qsTr("↑ ↓ choose, ← → change · Tab next group · Esc back") : qsTr("↑ ↓ choose, ← → change · Tab next group · Esc closes") }
                 }
             }
         }
     }
 
-    // First steps: shown once on a new computer, and from Settings.
-    Popup {
+    // The first look round: shown once on a new computer, and from Settings.
+    Ui.Tour {
         id: tour
-        objectName: "tour"
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(440, win.width - 24)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle { color: pal.bg1; radius: Math.min(8, theme.radius); border.color: pal.line; border.width: 1 }
-        onClosed: { if (typeof comfort !== "undefined") comfort.tourSeen(); list.forceActiveFocus() }
-        readonly property var programs: opened && typeof comfort !== "undefined" ? comfort.programs() : []
-        contentItem: Column {
-            spacing: 8
-            Text { textFormat: Text.PlainText; text: qsTr("First steps"); color: pal.ink; font.pixelSize: 14; font.weight: Font.Medium }
-            Repeater {
-                model: [qsTr("Your music folder shows here; change it in Settings (Ctrl+,)."),
-                        qsTr("Paste a YouTube, SoundCloud or playlist link into the box to add it."),
-                        qsTr("Song, Radio and Book are along the bottom. Press ? for all the keys.")]
-                delegate: Text { textFormat: Text.PlainText; required property string modelData; width: tour.availableWidth; wrapMode: Text.Wrap
-                                 text: modelData; color: pal.ink; font.pixelSize: 12 }
-            }
-            Text { textFormat: Text.PlainText; text: qsTr("Programs it uses"); color: pal.dim; font.pixelSize: 11; topPadding: 6 }
-            Repeater {
-                model: tour.programs
-                delegate: Text {
-                    textFormat: Text.PlainText
-                    required property var modelData
-                    width: tour.availableWidth
-                    wrapMode: Text.Wrap
-                    text: (modelData.found ? "✓ " : "✗ ") + modelData.name + " · " + modelData.what
-                          + (modelData.found ? "" : " · " + qsTr("not installed"))
-                    color: modelData.found ? pal.dim : pal.dead
-                    font.pixelSize: 12
-                }
-            }
-            Text {
-                textFormat: Text.PlainText
-                anchors.right: parent.right
-                topPadding: 6
-                text: qsTr("Got it")
-                color: pal.accent
-                font.pixelSize: 13
-                MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: tour.close() }
-            }
-        }
+        parent: Overlay.overlay
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
+        accent: theme.accent
+        programs: opened && typeof comfort !== "undefined" ? comfort.programs() : []
+        steps: [
+            { items: [track, controls], title: qsTr("What is playing"),
+              text: qsTr("Space pauses. Under it: sleep timer, shuffle, repeat, previous, next, like and Settings.") },
+            { items: [searchWrap, places], title: qsTr("One box"),
+              text: qsTr("Press / to search. Paste a YouTube, SoundCloud or playlist link here to add it.") },
+            { items: [win.gridded ? grid : list], title: qsTr("Your music"),
+              text: qsTr("Your music folder shows here; change it in Settings (Ctrl+,). Enter plays, and a right-click shows everything for a row.") },
+            { items: [tabs], title: qsTr("Song, Radio and Book"),
+              text: qsTr("They are along the bottom; Tab goes round them.") },
+            { items: [], title: qsTr("When you want more"),
+              text: qsTr("The Guide is in Settings › General. Ctrl+K does anything by name, and ? shows every key.") }
+        ]
+        onGuideWanted: guidePage.open()
+        onClosed: { if (typeof comfort !== "undefined") comfort.tourSeen(); win.keysToList() }
     }
-    Component.onCompleted: if (typeof comfort !== "undefined" && comfort.firstRun) Qt.callLater(tour.open)
+    Ui.GuidePage {
+        id: guidePage
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
+        accent: theme.accent
+        glyphs: win.glyphs
+        width: Math.min(500, win.width - 40)
+        height: Math.min(720, win.height - 60)
+        padding: 24
+        // An add-on's topic is there when the add-on is on; AI control always,
+        // so it is known of.
+        topics: typeof guideTopics === "undefined" ? []
+                : guideTopics.filter(t => t.addon === "" || t.addon === "ai" || win.shown[t.addon])
+        onClosed: list.forceActiveFocus()
+    }
+    Component.onCompleted: {
+        if (view === "radio") radio.wake()
+        keepToShown()
+        if (typeof comfort !== "undefined" && comfort.firstRun)
+            Qt.callLater(tour.open)
+    }
 
     // The tag box: type a new tag, or pick one with the arrows; Enter puts it
     // on the songs, or takes it off when they all carry it.
-    Popup {
+    Ui.Panel {
         id: tagBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "tagBox"
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
         property var paths: []
         property var known: []       // every tag, with whether the songs carry it
         property var options: []     // what the box shows for what's typed
         property int pick: 0
-        anchors.centerIn: Overlay.overlay
         width: Math.min(420, win.width - 80)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || win.line
-            radius: theme.radius
-        }
         onOpened: {
             tagField.text = ""
             known = tags.tagsFor(paths)
@@ -3985,54 +4435,31 @@ ApplicationWindow {
                 font.pixelSize: 15
                 text: qsTr("Tag %Ln songs", "", tagBox.paths.length)
             }
-            Item {
+            Ui.Field {
+                id: tagFrame
                 Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                Rectangle {
-                    anchors.fill: parent
-                    radius: Math.min(4, theme.radius)
-                    color: win.line
-                    border.color: theme.accent
+                Layout.preferredHeight: 40
+                pal: win.colours
+                corner: Math.min(6, theme.radius)
+                selectedInk: theme.accentForeground
+                inputName: "tagField"
+                placeholder: qsTr("A new tag, or pick one below")
+                onKeyed: event => {
+                if (event.key === Qt.Key_Down) {
+                    tagBox.pick = Math.min(tagBox.pick + 1, tagBox.options.length - 1)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Up) {
+                    tagBox.pick = Math.max(tagBox.pick - 1, 0)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    tagBox.apply()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Escape) {
+                    tagBox.close()
+                    event.accepted = true
                 }
-                Label {
-                    textFormat: Text.PlainText
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: tagField.text === ""
-                    color: win.dim
-                    text: qsTr("A new tag, or pick one below")
                 }
-                TextInput {
-                    id: tagField
-                    objectName: "tagField"
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    verticalAlignment: TextInput.AlignVCenter
-                    horizontalAlignment: TextInput.AlignLeft
-                    clip: true
-                    color: theme.foreground
-                    selectionColor: theme.accent
-                    selectedTextColor: theme.accentForeground
-                    font.pixelSize: 15
-                    onTextChanged: tagBox.filter()
-                    Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Down) {
-                            tagBox.pick = Math.min(tagBox.pick + 1, tagBox.options.length - 1)
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Up) {
-                            tagBox.pick = Math.max(tagBox.pick - 1, 0)
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            tagBox.apply()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Escape) {
-                            tagBox.close()
-                            event.accepted = true
-                        }
-                    }
-                }
+                Connections { target: tagField; function onTextChanged() { tagBox.filter() } }
             }
             Repeater {
                 model: tagBox.options.slice(0, 8)
@@ -4080,15 +4507,12 @@ ApplicationWindow {
     }
 
     // A book opens over everything; Esc in it comes back here.
-    Popup {
+    Ui.Panel {
         id: bookDetails
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "bookDetails"
-        anchors.centerIn: Overlay.overlay
         width: Math.min(420, win.width - 24)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle { color: theme.background; border.color: theme.colors.selection || win.line; radius: theme.radius }
         property var info: ({})
         Column {
             width: parent.width
@@ -4112,18 +4536,77 @@ ApplicationWindow {
             }
         }
     }
+    // An add-on someone shared: from its link or folder, looked at, then added.
+    Ui.Panel {
+        id: addonBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
+        objectName: "addonBox"
+        width: Math.min(440, win.width - 40)
+        property string pending: ""    // where an update is to be read from
+        readonly property var offer: typeof addons !== "undefined" && addons.offer ? addons.offer : ({})
+        onOpened: { addonField.input.text = pending; addons.look(pending); pending = ""; addonField.input.forceActiveFocus() }
+        onClosed: settings.opened ? settingsKeys.forceActiveFocus() : list.forceActiveFocus()
+        Column {
+            width: parent.width
+            spacing: 10
+            Text { textFormat: Text.PlainText; text: qsTr("Add an add-on"); color: pal.ink; font.pixelSize: 14 }
+            Ui.Field {
+                id: addonField
+                inputName: "addonLink"
+                pal: win.colours
+                corner: Math.min(6, theme.radius)
+                width: parent.width
+                placeholder: qsTr("Its folder, or an https link to it")
+                onAccepted: addons.look(input.text)
+            }
+            Text {
+                visible: text !== ""
+                width: parent.width
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: addonBox.offer.error || (addonBox.offer.name ? [addonBox.offer.name, addonBox.offer.version, addonBox.offer.author].filter(t => t).join(" · ") : "")
+                color: pal.ink
+                font.pixelSize: 13
+            }
+            Text {
+                visible: !!addonBox.offer.about
+                width: parent.width
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: addonBox.offer.about || ""
+                color: pal.soft
+                font.pixelSize: 12
+            }
+            Text {
+                visible: !!addonBox.offer.name
+                width: parent.width
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: qsTr("It can ask these websites: %1. It cannot read your files or run programs.").arg(addonBox.offer.hosts || "")
+                      + " " + (!addonBox.offer.update ? qsTr("It is added switched off.")
+                               : addonBox.offer.fresh ? qsTr("The update asks %1 too, so it is switched off.").arg(addonBox.offer.fresh) : "")
+                color: pal.dim
+                font.pixelSize: 12
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                Ui.Button { pal: win.colours; corner: Math.min(6, theme.radius); text: qsTr("Close"); onClicked: addonBox.close() }
+                Ui.Button { objectName: "addonLook"; pal: win.colours; corner: Math.min(6, theme.radius); text: qsTr("Look"); onClicked: addons.look(addonField.input.text) }
+                Ui.Button { objectName: "addonAdd"; visible: !!addonBox.offer.name; chosen: true; pal: win.colours; corner: Math.min(6, theme.radius)
+                            text: addonBox.offer.update ? qsTr("Update") : qsTr("Add")
+                            onClicked: if (addons.add()) addonField.input.text = "" }
+            }
+        }
+    }
     // A list's name (new, renamed, Up next saved), or which list takes songs.
-    Popup {
+    Ui.Panel {
         id: listBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "listBox"
-        anchors.centerIn: Overlay.overlay
         width: Math.min(420, win.width - 40)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle { color: theme.background; border.color: theme.colors.selection || win.line; radius: theme.radius }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
         property string mode: "new"      // new, rename, save, add
         property var paths: []
         property var target: null        // the list or collection renamed, or the book
@@ -4216,26 +4699,15 @@ ApplicationWindow {
                 color: pal.ink
                 font.pixelSize: 15
             }
-            Rectangle {
+            Ui.Field {
+                id: listNameFrame
                 width: parent.width
-                height: 36
-                radius: Math.min(5, theme.radius)
-                color: "transparent"
-                border.color: listName.activeFocus ? pal.accent : pal.line
-                TextInput {
-                    id: listName
-                    objectName: "listName"
-                    anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                    verticalAlignment: TextInput.AlignVCenter
-                    clip: true
-                    color: theme.foreground
-                    selectionColor: theme.accent
-                    selectedTextColor: theme.accentForeground
-                    font.pixelSize: 14
-                    onAccepted: listBox.apply()
-                }
-                Text { textFormat: Text.PlainText; visible: listName.text === ""; anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                       text: qsTr("A name, then Enter"); color: pal.dim; font.pixelSize: 13 }
+                pal: win.colours
+                corner: Math.min(6, theme.radius)
+                selectedInk: theme.accentForeground
+                inputName: "listName"
+                placeholder: qsTr("A name, then Enter")
+                onAccepted: listBox.apply()
             }
             ListView {
                 visible: (listBox.mode === "add" || listBox.mode === "shelve") && count > 0
@@ -4259,15 +4731,13 @@ ApplicationWindow {
         }
     }
     // Another match for a row of an import, when the one found is wrong.
-    Popup {
+    Ui.Panel {
         id: matchBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "matchBox"
-        anchors.centerIn: Overlay.overlay
         width: Math.min(440, win.width - 32)
-        modal: true
-        focus: true
         padding: 16
-        background: Rectangle { color: pal.bg1; radius: Math.min(8, theme.radius); border.color: pal.line; border.width: 1 }
         property int row: -1
         property var results: null
         function ask(i) { row = i; results = null; open(); imports.findOthers(i) }
@@ -4307,16 +4777,14 @@ ApplicationWindow {
         }
     }
     // A folder book's chapters, those heard marked, its bookmarks first.
-    Popup {
+    Ui.Panel {
         id: folderChapters
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "folderChapters"
-        anchors.centerIn: Overlay.overlay
         width: Math.min(420, win.width - 24)
         height: Math.min(560, win.height - 80)
-        modal: true
-        focus: true
         padding: 12
-        background: Rectangle { color: theme.background; border.color: theme.colors.selection || win.line; radius: theme.radius }
         property var rows: []
         onAboutToShow: {
             if (!win.folderBook)
@@ -4387,17 +4855,12 @@ ApplicationWindow {
     }
 
     // Adding a station of the user's own: its address, then a name for it.
-    Popup {
+    Ui.Panel {
         id: stationBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "stationBox"
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-        anchors.centerIn: Overlay.overlay
         width: Math.min(520, win.width - 80)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle { color: pal.bg1; radius: Math.min(8, theme.radius); border.color: pal.line; border.width: 1 }
         onOpened: { stationUrlField.input.text = ""; stationNameField.input.text = ""; stationUrlField.input.forceActiveFocus() }
         onClosed: list.forceActiveFocus()
         function add() {
@@ -4409,35 +4872,11 @@ ApplicationWindow {
                 win.say(radio.error)
             }
         }
-        component Field: Rectangle {
-            id: fieldRoot
-            property alias input: field
-            property string placeholder: ""
+        component Field: Ui.Field {
+            pal: win.colours
+            corner: Math.min(6, theme.radius)
+            selectedInk: theme.accentForeground
             implicitWidth: 480
-            implicitHeight: 32
-            radius: Math.min(6, theme.radius)
-            color: "transparent"
-            border.color: field.activeFocus ? pal.accent : pal.line
-            TextInput {
-                id: field
-                anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                verticalAlignment: TextInput.AlignVCenter
-                horizontalAlignment: TextInput.AlignLeft
-                clip: true
-                color: pal.ink
-                selectionColor: pal.accent
-                selectedTextColor: theme.accentForeground
-                font.pixelSize: 13
-                Text {
-                    textFormat: Text.PlainText
-                    anchors.fill: parent
-                    verticalAlignment: Text.AlignVCenter
-                    visible: parent.text === ""
-                    text: fieldRoot.placeholder
-                    color: pal.dim
-                    font: parent.font
-                }
-            }
         }
         Column {
             width: parent.width
@@ -4475,21 +4914,12 @@ ApplicationWindow {
     }
 
     // The import box: paste lines of songs, a playlist link or a file's path.
-    Popup {
+    Ui.Panel {
         id: importBox
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
         objectName: "importBox"
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-        anchors.centerIn: Overlay.overlay
         width: Math.min(560, win.width - 24)
-        modal: true
-        focus: true
-        padding: 20
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || win.line
-            radius: theme.radius
-        }
         onOpened: { importText.text = ""; importText.forceActiveFocus() }
 
         ColumnLayout {
@@ -4502,16 +4932,16 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 160
-                radius: Math.min(4, theme.radius)
-                color: win.line
-                border.color: theme.accent
+                radius: Math.min(6, theme.radius)
+                color: "transparent"
+                border.color: importText.activeFocus ? pal.accent : pal.line
                 Label {
                     textFormat: Text.PlainText
                     anchors.fill: parent
                     anchors.margins: 10
                     visible: importText.text === ""
                     wrapMode: Text.Wrap
-                    color: win.dim
+                    color: pal.dim
                     text: qsTr("Paste songs, one per line (Artist - Title), a playlist link (YouTube, SoundCloud, Spotify, Apple Music, Deezer, Bandcamp, ListenBrainz), or a playlist file's path (CSV, M3U, PLS, XSPF, text).")
                 }
                 Flickable {
@@ -4588,20 +5018,193 @@ ApplicationWindow {
         }
     }
 
-    Popup {
-        id: help
-        objectName: "help"
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        focus: true
-        padding: 24
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection || win.line
-            radius: theme.radius
+    // Do anything by name: Ctrl+K, a few letters, Enter. Each says its key.
+    function commandList() {
+        const out = []
+        const add = (name, key, run) => out.push({ name: name, key: key, run: run })
+        add(qsTr("Play or pause"), "Space", win.playPause)
+        add(qsTr("Next"), "N", () => win.deckStep(1))
+        add(qsTr("Previous"), "P", () => win.deckStep(-1))
+        add(qsTr("Shuffle on or off"), "S", () => { player.toggleShuffle(); win.say(player.shuffle ? qsTr("Shuffle on") : qsTr("Shuffle off")) })
+        add(qsTr("Repeat"), "R", () => player.cycleRepeat())
+        add(qsTr("Like the song playing"), "", () => { if (win.mine) win.likePlaying() })
+        add(qsTr("Show the song playing"), "", win.showPlaying)
+        const chosen = win.rows[list.currentIndex]
+        if (tags.available && chosen && chosen.kind === "song" && chosen.path && !/^(radio|web|ext):/.test(chosen.path))
+            add(qsTr("Tag the chosen song…"), "T", win.tagCurrent)
+        add(qsTr("Tag the song playing…"), "", win.tagPlaying)
+        add(qsTr("Lyrics"), "W", () => lyricsPanel.open())
+        if (chosen && chosen.kind === "song" && chosen.path && !/^(radio|ext):/.test(chosen.path)) {
+            add(qsTr("Add the chosen song to a list…"), "V", win.addToList)
+            add(qsTr("Add the chosen song to Up next"), "A", () => win.addToUpNext(false))
         }
+        if (chosen && (chosen.kind === "episode" || (chosen.kind === "song" && win.isOnlineSong(chosen.path))))
+            add(qsTr("Save the chosen one for offline"), "D", win.downloadCurrent)
+        if (player.active && player.kind === "song") {
+            add(qsTr("Add the song playing to a list…"), "", () => { online.remember(player.path); listBox.ask("add", [player.path]) })
+            if (win.isOnlineSong(player.path))
+                add(qsTr("Save the song playing for offline"), "", () => win.downloadSong(player.path, player.title))
+        }
+        add(qsTr("Forward %1 seconds").arg(win.jumpOf(1)), "", () => win.jumpBy(1))
+        add(qsTr("Back %1 seconds").arg(win.jumpOf(-1)), "", () => win.jumpBy(-1))
+        const aloud = typeof readAloud !== "undefined" && readAloud.reading
+        if (aloud)
+            add(qsTr("Change the speed"), "", () => {
+                readAloud.speed = [1, 1.25, 1.5, 1.75, 2].find(r => r > readAloud.speed + 0.01) || 1
+                win.say(qsTr("Speed %1×").arg(readAloud.speed))
+            })
+        for (const m of [15, 30, 60])
+            add(qsTr("Sleep in %1 minutes").arg(m), "", () => { sleep.set(String(m)); win.say(win.sleepText()) })
+        add(qsTr("Sleep at the end of this one"), "", () => { sleep.set("end"); win.say(win.sleepText()) })
+        add(qsTr("Sleep timer off"), "", () => { sleep.set("off"); win.say(win.sleepText()) })
+        if (win.shown.song) {
+            add(qsTr("Your music"), "1", () => win.show("library"))
+            add(qsTr("Liked"), "2", () => win.show("liked"))
+            add(qsTr("Up next"), "3", () => win.show("queue"))
+            add(qsTr("Show your tags"), "4", () => { tags.closeTag(); win.show("tags") })
+            for (const tag of tags.entries)    // each found by its name, or by "tag"
+                out.push({ name: "#" + tag.name, also: "tag", key: "", run: () => { win.show("tags"); tags.openTag(tag.name); list.currentIndex = 0 } })
+            add(qsTr("Your lists"), "", () => win.show("lists"))
+            add(qsTr("Imported playlists"), "7", () => win.show("imports"))
+            add(qsTr("Import a playlist"), "I", () => importBox.open())
+            add(qsTr("Most played"), "", () => win.openLink("most"))
+            add(qsTr("Not heard lately"), "", () => win.openLink("lately"))
+            add(qsTr("Rediscover"), "", () => win.openLink("rediscover"))
+            add(qsTr("Kept from the radio"), "", () => win.show("kept"))
+            add(qsTr("Your YouTube mixes"), "", () => win.show("mixes"))
+        }
+        if (win.shown.radio) {
+            add(qsTr("Radio"), "9", () => win.show("radio"))
+            add(qsTr("Add a station…"), "", () => stationBox.open())
+        }
+        if (win.shown.book)
+            add(qsTr("Books"), "8", () => win.show("books"))
+        for (const p of win.pages)
+            add(p.name, "", () => win.show("page:" + p.id))
+        add(qsTr("Settings"), "Ctrl+,", () => settings.open())
+        add(qsTr("Guide"), "", () => guidePage.open())
+        add(qsTr("All keys"), "?", () => help.open())
+        add(qsTr("Quit (the music stops)"), "Q", () => Qt.quit())
+        const own = (name, also, run) => out.push({ name: name, also: also, key: "", named: true, run: run })
+        if (win.shown.radio) {
+            const seen = {}
+            for (const s of radio.saved.concat(radio.home)) {
+                if (!/^(radio|web):/.test(s.path || "") || seen[s.path])
+                    continue
+                seen[s.path] = true
+                own(qsTr("Play %1").arg(s.name), qsTr("station"), () => {
+                    const titles = {}
+                    titles[s.path] = s.name
+                    player.setTitles(titles)
+                    win.show("radio")
+                    player.playQueue([s.path])
+                })
+            }
+        }
+        if (win.shown.book)
+            for (const b of books.all.filter(b => b.path !== ""))
+                own(b.folderBook ? qsTr("Play %1").arg(b.name) : qsTr("Open %1").arg(b.name), qsTr("book"), () => {
+                    win.show("books")
+                    if (b.folderBook)
+                        win.playFolderBook(b)
+                    else if (!books.openBook(b.contentId))
+                        win.say(books.error)
+                })
+        if (win.shown.song)
+            for (const l of lists.entries)
+                own(qsTr("Open %1").arg(l.name), qsTr("list"), () => { win.show("lists"); lists.openList(l.id); list.currentIndex = 0 })
+        return out
+    }
+    Shortcut { sequence: "Ctrl+K"; enabled: !win.reading; onActivated: commands.opened ? commands.close() : commands.open() }
+    Ui.Panel {
+        id: commands
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
+        objectName: "commands"
+        width: Math.min(420, win.width - 24)
+        height: Math.min(440, win.height - 80)
+        padding: 12
+        property var all: []
+        // Every word typed is somewhere in the name; anything typed can also
+        // be looked for among the songs.
+        readonly property var found: {
+            const typed = commandField.text.trim()
+            const words = typed.toLowerCase().split(/\s+/).filter(w => w !== "")
+            const out = all.filter(c => (!c.named || words.length > 0) && words.every(w => (c.name + " " + (c.also || "")).toLowerCase().indexOf(w) >= 0))
+            if (typed !== "" && win.shown.song)
+                out.push({ name: qsTr("Search for “%1”").arg(typed), key: "/", run: () => {
+                    win.show("library")
+                    searchField.text = typed
+                } })
+            return out
+        }
+        onAboutToShow: { all = win.commandList(); commandField.text = ""; commandRows.currentIndex = 0 }
+        onOpened: commandField.forceActiveFocus()
+        onClosed: win.keysToList()
+        function run(i) {
+            const c = found[i]
+            if (!c)
+                return
+            close()
+            Qt.callLater(c.run)
+        }
+        contentItem: Item {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Ui.Field {
+                id: commandBox
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                pal: win.colours
+                corner: Math.min(6, theme.radius)
+                selectedInk: theme.accentForeground
+                inputName: "commandField"
+                placeholder: qsTr("Type what you want to do")
+                onKeyed: event => {
+                if (event.key === Qt.Key_Down)
+                    commandRows.currentIndex = Math.min(commandRows.count - 1, commandRows.currentIndex + 1)
+                else if (event.key === Qt.Key_Up)
+                    commandRows.currentIndex = Math.max(0, commandRows.currentIndex - 1)
+                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    commands.run(commandRows.currentIndex)
+                else
+                    return
+                event.accepted = true
+                }
+                Connections { target: commandField; function onTextChanged() { commandRows.currentIndex = 0 } }
+            }
+            ListView {
+                id: commandRows
+                objectName: "commandRows"
+                anchors { left: parent.left; right: parent.right; top: commandBox.bottom; topMargin: 8; bottom: parent.bottom }
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 0
+                model: commands.found
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: commandRows.width
+                    height: 30
+                    radius: Math.min(6, theme.radius)
+                    color: commandRows.currentIndex === index ? pal.bg2 : "transparent"
+                    Text { textFormat: Text.PlainText; anchors { left: parent.left; right: keyText.left; leftMargin: 10; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                           text: modelData.name; elide: Text.ElideRight; color: pal.ink; font.pixelSize: 13 }
+                    Text { textFormat: Text.PlainText; id: keyText; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                           text: modelData.key; color: pal.dim; font.family: win.glyphs; font.pixelSize: 11 }
+                    MouseArea { anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onEntered: commandRows.currentIndex = index; onClicked: commands.run(index) }
+                }
+            }
+        }
+    }
+
+    Ui.Panel {
+        id: help
+        pal: win.colours
+        corner: Math.min(8, theme.radius)
+        objectName: "help"
+        padding: 24
 
         width: Math.min(500, win.width - 40)
         height: Math.min(720, win.height - 60)
@@ -4675,6 +5278,7 @@ ApplicationWindow {
                         { keys: "O  Ctrl+P", action: qsTr("Sort the stations, pin a country") },
                         { keys: "Y  M", action: qsTr("A station's song: find it on YouTube, or keep it for later") },
                         { group: qsTr("Songbook") },
+                        { keys: "Ctrl+K", action: qsTr("Do anything by name") },
                         { keys: "?", action: qsTr("Show or hide the shortcuts") },
                         { keys: "Ctrl+,", action: qsTr("Settings") },
                         { keys: "Q", action: qsTr("Quit (the music stops)") }

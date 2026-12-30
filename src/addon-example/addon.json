@@ -1,0 +1,2 @@
+{ "name": "My add-on", "version": "1", "about": "A starting point: change it",
+  "author": "you", "hosts": ["example.org"] }

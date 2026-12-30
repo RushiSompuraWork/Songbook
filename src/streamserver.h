@@ -22,6 +22,7 @@ public:
     ~StreamServer() override;
 
     bool listening() const { return m_server.isListening(); }
+    quint16 port() const { return m_server.serverPort(); }
 
     // An address for `file`, which will be `size` bytes once whole.
     QUrl serve(const QString &file, qint64 size, const QString &mime);

@@ -1,5 +1,6 @@
 #include "streamserver.h"
 
+#include <QNetworkProxy>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -16,6 +17,7 @@ constexpr qint64 buffered = 512 * 1024;    // what a listener may have unsent be
 } // namespace
 
 StreamServer::StreamServer(QObject *parent) : QObject(parent) {
+    m_server.setProxy(QNetworkProxy::NoProxy);
     m_server.listen(QHostAddress::LocalHost, 0);
     connect(&m_server, &QTcpServer::newConnection, this, [this] {
         while (QTcpSocket *socket = m_server.nextPendingConnection()) {

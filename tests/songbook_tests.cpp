@@ -15,6 +15,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QNetworkAccessManager>
+#include <QMediaPlayer>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QLocalSocket>
 #include <QGuiApplication>
@@ -23,6 +25,7 @@
 #include <QWheelEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -38,6 +41,9 @@
 
 #include <cmath>
 
+#include "guide.h"
+#include "addons.h"
+#include "stationtitles.h"
 #include "loudness.h"
 #include "handoff.h"
 #include "recorder.h"
@@ -70,7 +76,12 @@
 #include "radio.h"
 #include "radiofile.h"
 #include "stationlist.h"
+#include "mcp.h"
+#include <QQuickImageProvider>
+#include <zip.h>
+#include "guardproxy.h"
 #include "prefs.h"
+#include "remote.h"
 #include "readaloud.h"
 #include "readers.h"
 #include "search.h"
@@ -175,7 +186,8 @@ QStringList placeholders(const QString &text) {
 // single quotes count. A text that isn't a literal can't be in a catalog.
 QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
     QMap<QString, bool> found;
-    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+    for (QDirIterator sources(folder, {"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files, QDirIterator::Subdirectories); sources.hasNext();) {
+        const QFileInfo info(sources.next());
         QFile file(info.filePath());
         if (!file.open(QIODevice::ReadOnly))
             continue;
@@ -384,8 +396,36 @@ static QString fixtureBook(const QString &name) {
     return path;
 }
 
+// A made-up add-on page: a folder with one thing in it.
+class FakePage : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList rows MEMBER rows NOTIFY changed)
+    Q_PROPERTY(QString crumb MEMBER crumb NOTIFY changed)
+    Q_PROPERTY(QString message MEMBER message NOTIFY changed)
+public:
+    QVariantList rows;
+    QString crumb, message, played, searched;
+    Q_INVOKABLE void home() { set({}, {{"a", "A folder", "2 things", true}}); }
+    Q_INVOKABLE void open(const QString &) { set("A folder", {{"b", "One thing", "3 min", false}}); }
+    Q_INVOKABLE void search(const QString &text) { searched = text; set({}, {}); }
+    Q_INVOKABLE void play(const QString &id) { played = id; }
+    Q_INVOKABLE bool back() { if (crumb.isEmpty()) return false; home(); return true; }
+signals:
+    void changed();
+private:
+    struct Row { QString id, title, detail; bool folder; };
+    void set(const QString &where, const QList<Row> &list) {
+        crumb = where;
+        rows.clear();
+        for (const Row &r : list)
+            rows << QVariantMap{{"id", r.id}, {"title", r.title}, {"detail", r.detail}, {"folder", r.folder}};
+        emit changed();
+    }
+};
+
 class SongbookTests : public QObject {
     Q_OBJECT
+
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
@@ -1296,7 +1336,7 @@ private slots:
         QCOMPARE(imports.entries().at(0).toMap().value("songs").toInt(), 2);
 
         // A song's link that names its list brings the whole list.
-        imports.importAny("https://www.youtube.com/watch?v=abc111def22&list=PLexample");
+        imports.importAny("https://www.youtube.com/watch?v=aaaaaaaaaaa&list=PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         QTRY_COMPARE(imported.size(), 2);
         QCOMPARE(imported.last().at(2).toInt(), 2);
         imports.remove(imported.last().at(0).toString());
@@ -1359,6 +1399,29 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, 20000);
         QVERIFY(saved.first().at(0).toString().startsWith(dir.filePath("Music/Recordings/My Station ")));
         QVERIFY(!recorder.recording());
+    }
+
+    void guideHasEveryTopic() {
+        const QVariantList topics = guide::topics();
+        QStringList names, addons;
+        QString keys;
+        for (const QVariant &topic : topics) {
+            const QVariantMap t = topic.toMap();
+            names << t.value("name").toString();
+            if (!t.value("addon").toString().isEmpty())
+                addons << t.value("addon").toString();
+            QVERIFY2(!t.value("blocks").toList().isEmpty(), qPrintable(names.last()));
+            // No link or table is left as written.
+            QVERIFY2(!t.value("text").toString().contains("](") && !t.value("text").toString().contains("|---"),
+                     qPrintable(names.last()));
+            if (names.last() == "Read a book")
+                for (const QVariant &block : t.value("blocks").toList())
+                    keys += block.toMap().value("k").toString() + ';';
+        }
+        QCOMPARE(names.first(), QString("Start here"));
+        QVERIFY(!names.join(' ').contains("I want to"));
+        QVERIFY2(keys.contains("← →;") && keys.contains(";Esc;"), qPrintable(keys));    // keys first
+        QCOMPARE(addons, (QStringList{"ai"}));
     }
 
     void englishCatalogListsEveryString() {
@@ -1627,6 +1690,13 @@ private slots:
         QVERIFY(text.trimmed().startsWith(dir.filePath("out/Songbook marks")));
         QVERIFY(QFileInfo::exists(text.trimmed()));
         QCOMPARE(Cli::run({"backup"}, store.path(), music.path(), o, e), 0);
+        // A name from a file or the web is printed without its control codes.
+        store.saveSession(QJsonObject{{"queue", QJsonArray{"x"}}, {"index", 0},
+                                      {"titles", QJsonObject{{"x", "Song \x1b]0;own\x07 one"}}}}, false);
+        text.clear();
+        QCOMPARE(Cli::run({"now"}, store.path(), music.path(), o, e), 0);
+        o.flush();
+        QCOMPARE(text, QString("Song ]0;own one\n"));
         QCOMPARE(QDir(music.filePath("Exports")).entryList({"*.json"}).size(), 1);
         // Nothing to back up before Songbook was ever opened.
         QCOMPARE(Cli::run({"backup"}, dir.filePath("none.sqlite3"), music.path(), o, e), 1);
@@ -1704,7 +1774,8 @@ private slots:
             "{\"id\": \"../../etc\", \"type\": \"audio.track\", \"liked\": 5}, "
             "{\"id\": \"yt:abcdef12345\", \"type\": \"book.edition\", \"liked\": 5}, "
             "{\"id\": \"yt:zyxwvut9876\", \"type\": \"audio.track\", \"source\": \"evil\", \"liked\": 5}, "
-            "{\"id\": \"yt:zyxwvut9876\", \"type\": \"audio.track\", \"source\": \"yt\", \"liked\": 99999999999999, \"plays\": -4}]}");
+            "{\"id\": \"yt:zyxwvut9876\", \"type\": \"audio.track\", \"source\": \"yt\", \"liked\": 99999999999999, \"plays\": -4}, "
+            "{\"id\": \"sc:../../me\", \"type\": \"audio.track\", \"source\": \"sc\", \"liked\": 5}]}");
         const QVariantMap bad = backupTwo.restore(dir.filePath("bad.json"));
         QCOMPARE(bad.value("songs").toInt(), 1);
         QCOMPARE(marks(two, "yt:zyxwvut9876"), QVariantList({false, false, 0}));    // a time to come and a count below 0, not taken
@@ -2519,6 +2590,399 @@ private slots:
         QCOMPARE(imports.entries().size(), 2);
     }
 
+
+    void everyKokoroVoiceHasItsSample() {
+        for (const auto &[speaker, accent] : Kokoro::speakers()) {
+            QVERIFY2(QFile::exists(":/voice-samples/" + speaker + ".ogg"), qPrintable(speaker));
+            QVERIFY(accent.endsWith("woman") || accent.endsWith("man"));
+        }
+        QCOMPARE(Kokoro::nameOf("af"), QString("Bella + Sarah mix"));
+        QCOMPARE(Kokoro::nameOf("bm_lewis"), QString("Lewis"));
+    }
+
+    void extensionHostsAreExactOrUnderAName() {
+        const QStringList hosts{"example.org", "*.pictures.net"};
+        QVERIFY(AddonRun::named(hosts, "example.org"));
+        QVERIFY(AddonRun::named(hosts, "a.b.pictures.net"));
+        for (const char *no : {"www.example.org", "pictures.net", "evilpictures.net", ".pictures.net", "pictures.net.evil.com"})
+            QVERIFY2(!AddonRun::named(hosts, no), no);
+    }
+
+
+
+
+
+
+    void anAssistantAsksOnlyWhenAllowed() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.path() + "/music");
+        QVERIFY(write(dir.path() + "/music/Owl - Drive.mp3", "x"));
+        QVERIFY(write(dir.path() + "/outside.mp3", "x"));
+        bool on = false;
+        Player player;
+        player.setMuted(true);
+        const Remote remote({&player, nullptr, dir.path() + "/music", [&on] { return on; }, {}, {}, {}});
+        const Mcp::Context context{dir.filePath("none.sqlite3"), dir.path() + "/music", [&on] { return on; },
+                                   [&remote](const QJsonObject &r) { return remote.handle(r); }};
+        auto call = [&](const QString &name, const QJsonObject &args) {
+            return Mcp::answer({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                                {"params", QJsonObject{{"name", name}, {"arguments", args}}}}, context).value("result").toObject();
+        };
+        auto said = [](const QJsonObject &r) { return r.value("content").toArray().first().toObject().value("text").toString(); };
+        const QString song = dir.path() + "/music/Owl - Drive.mp3";
+        QVERIFY(call("play", {{"ids", QJsonArray{song}}}).value("isError").toBool());
+        QVERIFY(call("search", {{"words", "sleep"}}).value("isError").toBool());
+        QVERIFY(!player.active());
+        on = true;
+        QVERIFY(!call("search", {{"words", "night sleep"}}).value("isError").toBool());
+        QVERIFY(call("play", {{"ids", QJsonArray{dir.path() + "/outside.mp3"}}}).value("isError").toBool());
+        QVERIFY(call("play", {{"ids", QJsonArray{dir.path() + "/music/../outside.mp3"}}}).value("isError").toBool());
+        QVERIFY(!player.active());
+        QVERIFY(!call("play", {{"ids", QJsonArray{song}}}).value("isError").toBool());
+        QCOMPARE(player.path(), song);
+        QVERIFY(said(call("now_playing", {})).contains("Owl - Drive"));
+        QVERIFY(!call("pause", {}).value("isError").toBool());
+        QVERIFY(Mcp::answer({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}, context).isEmpty());
+        const QJsonObject list = Mcp::answer({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}}, context);
+        QCOMPARE(list.value("result").toObject().value("tools").toArray().size(), 28);
+        player.stop();
+    }
+
+
+    void aStationCannotSendThePlayerHome() {
+        // One "public" server and one at home, told apart by their ports.
+        struct Site {
+            QTcpServer server;
+            QByteArray answer;
+            int asked = 0;
+            Site() {
+                server.listen(QHostAddress::LocalHost);
+                QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+                    QTcpSocket *s = server.nextPendingConnection();
+                    QObject::connect(s, &QTcpSocket::readyRead, s, [this, s] {
+                        s->readAll();
+                        ++asked;
+                        s->write(answer);
+                        s->disconnectFromHost();
+                    });
+                });
+            }
+            QString url(const char *path = "/") const { return QString("http://127.0.0.1:%1%2").arg(server.serverPort()).arg(path); }
+        } outside, home;
+        home.answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const quint16 open = outside.server.serverPort();
+        const QByteArray before = qgetenv("http_proxy");
+        qunsetenv("http_proxy");
+        {
+            GuardProxy guard([open](const QHostAddress &, quint16 port) { return port == open; });
+            QVERIFY(guard.install());
+            // Qt's own requests go through it too: a name is looked up once.
+            QCOMPARE(QNetworkProxy::applicationProxy().type(), QNetworkProxy::HttpProxy);
+            {
+                QNetworkAccessManager net;
+                // A name nothing can find: the answer comes from the guard, which
+                // looks it up, so Qt never looked it up to connect by itself.
+                std::unique_ptr<QNetworkReply> reply(net.get(QNetworkRequest(QUrl("http://nowhere.invalid/x"))));
+                QTRY_VERIFY_WITH_TIMEOUT(reply->isFinished(), 15000);
+                QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 502);
+            }
+            // Songbook's own server (a song while it downloads) is let through.
+            {
+                QTemporaryDir dir;
+                QVERIFY(tone(dir.filePath("a.opus"), 3));
+                StreamServer streams;    // made while the guard is in place
+                QVERIFY(streams.listening());
+                const QUrl address = streams.serve(dir.filePath("a.opus"), QFileInfo(dir.filePath("a.opus")).size(), "audio/ogg");
+                QMediaPlayer player;
+                player.setSource(address);
+                player.play();
+                QTest::qWait(1500);
+                QVERIFY(player.position() == 0);    // not until it is let through
+                guard.letThrough(streams.port());
+                player.setSource(QUrl());
+                player.setSource(address);
+                player.play();
+                QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 8000);
+            }
+            const auto plays = [](const QString &url) {
+                QMediaPlayer player;
+                player.setSource(QUrl(url));
+                player.play();
+                QTest::qWait(1500);
+            };
+            // Redirected home.
+            outside.answer = "HTTP/1.1 302 Found\r\nLocation: " + home.url().toUtf8()
+                             + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            plays(outside.url("/station"));
+            QVERIFY(outside.asked >= 1);
+            QCOMPARE(home.asked, 0);
+            QVERIFY(guard.refused() >= 1);
+            // A list whose pieces are at home.
+            const QByteArray list = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n" + home.url("/a.ts").toUtf8() + "\n#EXT-X-ENDLIST\n";
+            outside.answer = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: "
+                             + QByteArray::number(list.size()) + "\r\nConnection: close\r\n\r\n" + list;
+            int refused = guard.refused();
+            plays(outside.url("/list.m3u8"));
+            QCOMPARE(home.asked, 0);
+            QVERIFY(guard.refused() > refused);
+            // Straight home, secure too.
+            refused = guard.refused();
+            plays(QString("https://127.0.0.1:%1/x").arg(home.server.serverPort()));
+            QVERIFY(guard.refused() > refused);
+            QCOMPARE(home.asked, 0);
+        }
+        QVERIFY(qEnvironmentVariableIsEmpty("http_proxy"));
+        // A user's own proxy is left alone.
+        qputenv("http_proxy", "http://proxy.invalid:3128");
+        {
+            GuardProxy guard;
+            QVERIFY(!guard.install());
+        }
+        QCOMPARE(qgetenv("http_proxy"), QByteArray("http://proxy.invalid:3128"));
+        before.isEmpty() ? void(qunsetenv("http_proxy")) : void(qputenv("http_proxy", before));
+    }
+
+    void oneSongbookListensWhereOnlyItsUserCanBe() {
+        QTemporaryDir run;
+        const QByteArray before = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", run.path().toUtf8());
+        const QString name = Remote::instanceName(QString());
+        QCOMPARE(QFileInfo(name).absolutePath(), run.path());
+        QVERIFY(Remote::instanceName("/somewhere") != name);
+        QLocalServer server;
+        QVERIFY(server.listen(name));
+        QLocalSocket socket;
+        socket.connectToServer(name);
+        QVERIFY(socket.waitForConnected(1000));
+        // A folder that isn't the user's is not used.
+        qputenv("XDG_RUNTIME_DIR", "/");
+        QVERIFY(!Remote::instanceName(QString()).startsWith('/'));
+        qputenv("XDG_RUNTIME_DIR", before);
+    }
+
+    void onlyPlainPicturesAreDecoded() {
+        QTemporaryDir dir;
+        const auto put = [&dir](const QString &name, const QByteArray &body) {
+            QFile f(dir.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(body);
+        };
+        Covers covers(dir.filePath("cache"));
+        // A drawing that calls itself a photograph is not opened.
+        put("cover.jpg", "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>");
+        QCOMPARE(covers.url(dir.path()), QString());
+        QImage image(8, 8, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("folder.png")));
+        QCOMPARE(covers.url(dir.path()), QUrl::fromLocalFile(dir.filePath("folder.png")).toString());
+    }
+
+
+    void aStationsSongsAreRememberedWhileItPlays() {
+        Player player;
+        player.setResolver([](const QString &, std::function<void(const QUrl &, const QString &)>) {});
+        player.playQueue({"radio:http://127.0.0.1:1/a", "radio:http://127.0.0.1:1/b"});
+        player.noteStationSong("One - First");
+        player.noteStationSong("One - First");
+        player.noteStationSong("Two - Second");
+        QCOMPARE(player.stationSongs().size(), 2);
+        QCOMPARE(player.stationSongs().first().toMap().value("title").toString(), QString("Two - Second"));
+        player.next();
+        QVERIFY(player.stationSongs().isEmpty());
+    }
+
+    void anAddOnListsSearchesAndPlaysAndCanDoNothingElse() {
+        QTemporaryDir dir;
+        QString why;
+        QVERIFY(AddonRun::writeExample(dir.filePath("books"), &why));
+        AddonRun::Info info;
+        QVERIFY2(AddonRun::read(dir.filePath("books"), &info, &why), qPrintable(why));
+        QCOMPARE(info.hosts, QStringList{"example.org"});
+
+        const AddonRun::Fetch site = [](const QUrl &, const QStringList &, QString *) { return QString(); };
+        // The real fetch asks no one it wasn't told to, and nothing at home.
+        for (const auto &[address, hosts] : QList<std::pair<QString, QStringList>>{
+                 {"http://archive.org/x", {"archive.org"}}, {"https://example.com/x", {"archive.org"}},
+                 {"file:///etc/passwd", {"archive.org"}}, {"https://127.0.0.1/x", {"127.0.0.1"}},
+                 {"https://archive.org:8443/x", {"archive.org"}}}) {
+            why.clear();
+            QCOMPARE(AddonRun::guardedFetch(QUrl(address), hosts, &why), QString());
+            QVERIFY2(!why.isEmpty(), qPrintable(address));
+        }
+
+        // A script has no other door, a loop is stopped, bad rows are dropped.
+        const auto script = [&](const QByteArray &js) {
+            QFile f(dir.filePath("books/main.js"));
+            return f.open(QIODevice::WriteOnly) && f.write(js) == js.size();
+        };
+        QVERIFY(script("function home() { return [{title: [typeof XMLHttpRequest, typeof Qt, typeof require, typeof console].join(), kind: 'folder'},"
+                       "{title: 'file', kind: 'audio', url: 'file:///etc/passwd'}, {title: 'plain', kind: 'audio', url: 'http://a.example/x.mp3'},"
+                       "{title: 'tube', kind: 'audio', url: 'yt:abcdefghijk'}] }"));
+        AddonRun::Result r = AddonRun::run(info, "home", {}, site);
+        QCOMPARE(r.rows.size(), 2);
+        QCOMPARE(r.rows.first().toMap().value("title").toString(), QString("undefined,undefined,undefined,undefined"));
+        QVERIFY(script("function home() { for (;;) {} }"));
+        r = AddonRun::run(info, "home", {}, site, 300);
+        QCOMPARE(r.error, QString("it took too long and was stopped"));
+        QVERIFY(script("function home() { fetch('https://archive.org/') }"));
+        r = AddonRun::run(info, "home", {}, [](const QUrl &, const QStringList &, QString *w) { *w = "no"; return QString(); });
+        QVERIFY2(r.error.contains("fetch: no"), qPrintable(r.error));
+
+        // Off until switched on; on, it is a page of the window's.
+        Prefs prefs(dir.filePath("p.conf"));
+        Addons addons(dir.path(), &prefs);
+        QCOMPARE(addons.all().size(), 1);
+        QVERIFY(addons.pages().isEmpty());
+        addons.setOn("books", true);
+        QCOMPARE(addons.pages().size(), 1);
+        addons.setOn("books", false);
+        QVERIFY(addons.pages().isEmpty());
+
+        QString out, err;
+        QTextStream o(&out), e(&err);
+        QCOMPARE(Cli::run({"addon", "new", "mine"}, dir.filePath("s.sqlite3"), dir.path(), o, e), 0);
+        QVERIFY(QFile::exists(dir.filePath("addons/mine/main.js")));
+        QCOMPARE(Cli::run({"addon", "new", "../x"}, dir.filePath("s.sqlite3"), dir.path(), o, e), 1);
+    }
+
+    // What the blind check found: each stays fixed.
+    void addonSoundsComeOnlyFromNamedWebsites() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("owl"));
+        QFile manifest(dir.filePath("owl/addon.json")), script(dir.filePath("owl/main.js"));
+        QVERIFY(manifest.open(QIODevice::WriteOnly) && script.open(QIODevice::WriteOnly));
+        manifest.write(R"({"name": "Owl", "hosts": ["example.org"]})");
+        script.write("function home() { return [{id: 'a', title: 'a', url: 'https://example.org/a.mp3'},"
+                     " {id: 'b', title: 'b', url: 'https://elsewhere.net/b.mp3'}] }");
+        manifest.close();
+        script.close();
+        AddonRun::Info info;
+        QString why;
+        QVERIFY(AddonRun::read(dir.filePath("owl"), &info, &why));
+        const auto result = AddonRun::run(info, "home", {}, [](const QUrl &, const QStringList &, QString *) { return QString(); });
+        QCOMPARE(result.rows.size(), 1);
+    }
+
+    void removedImportComesBack() {
+        QTemporaryDir dir;
+        Store store(dir.filePath("s.sqlite3"));
+        QVERIFY(store.open());
+        Imports imports(&store, nullptr, QString());
+        imports.importText("Alpha - One\nBeta - Two");
+        QCOMPARE(imports.entries().size(), 1);
+        const QString id = imports.entries().first().toMap().value("id").toString();
+        imports.openImport(id);
+        const int rows = imports.rows().size();
+        imports.remove(id);
+        QVERIFY(imports.entries().isEmpty());
+        imports.undo();
+        QCOMPARE(imports.entries().size(), 1);
+        imports.openImport(id);
+        QCOMPARE(imports.rows().size(), rows);
+    }
+
+    // One someone shared: looked at, added switched off, updated, removed.
+    void addonIsAddedFromALink() {
+        QTemporaryDir dir;
+        Prefs prefs(dir.filePath("p.conf"));
+        Addons addons(dir.filePath("addons"), &prefs);
+        QByteArray manifest = R"({"name": "Owl Songs", "version": "1", "hosts": ["example.org"]})";
+        QMutex lock;
+        QStringList asked;
+        addons.setFetch([&](const QUrl &url, const QStringList &, QString *) {
+            QMutexLocker held(&lock);
+            asked << url.toString();
+            return QString::fromUtf8(url.path().endsWith("addon.json") ? manifest : QByteArray("function home() { return [] }"));
+        });
+        const QString link = "https://github.com/someone/owls/tree/main/songs";
+        const auto look = [&](const QString &where) {
+            addons.look(where);
+            QTRY_VERIFY(!addons.offer().isEmpty());
+        };
+        look(link);
+        QCOMPARE(asked.value(0), QString("https://raw.githubusercontent.com/someone/owls/main/songs/addon.json"));
+        QCOMPARE(addons.offer().value("hosts").toString(), QString("example.org"));
+        QVERIFY(!addons.offer().value("update").toBool());
+        QVERIFY(addons.all().isEmpty());    // looking adds nothing
+        QVERIFY(addons.add());
+        QCOMPARE(addons.all().size(), 1);
+        QVERIFY(!addons.all().first().toMap().value("on").toBool());
+        addons.setOn("owl-songs", true);
+
+        // The same place again is an update; one asking somewhere new goes off.
+        look(link);
+        QVERIFY(addons.offer().value("update").toBool());
+        QVERIFY(addons.add());
+        QVERIFY(addons.all().first().toMap().value("on").toBool());
+        manifest = R"({"name": "Owl Songs", "version": "2", "hosts": ["example.org", "other.org"]})";
+        look(link);
+        QCOMPARE(addons.offer().value("fresh").toString(), QString("other.org"));
+        QVERIFY(addons.add());
+        QVERIFY(!addons.all().first().toMap().value("on").toBool());
+
+        look("https://example.org/elsewhere");    // never over one from somewhere else
+        QVERIFY(addons.offer().contains("error"));
+        QVERIFY(!addons.add());
+        // Removed, its folder is in the Trash; here, one of this test's own.
+        const QByteArray data = qgetenv("XDG_DATA_HOME");
+        QVERIFY(QDir().mkpath(dir.filePath("data")));
+        qputenv("XDG_DATA_HOME", dir.filePath("data").toUtf8());
+        const auto back = qScopeGuard([&] { data.isEmpty() ? void(qunsetenv("XDG_DATA_HOME")) : void(qputenv("XDG_DATA_HOME", data)); });
+        QVERIFY(addons.remove("owl-songs"));
+        QVERIFY(addons.all().isEmpty());
+        QVERIFY(!QFileInfo::exists(dir.filePath("addons/owl-songs")));
+
+        // One made by hand is never overwritten.
+        QString why;
+        QVERIFY(AddonRun::writeExample(dir.filePath("addons/owl-songs"), &why));
+        addons.reload();
+        look(link);
+        QVERIFY(addons.offer().contains("error"));
+        QVERIFY(!addons.remove("not-there"));
+        QVERIFY(!addons.remove("../addons"));
+        QCOMPARE(addons.all().size(), 1);
+    }
+
+    void aStationsNamesAreReadBesideTheSound() {
+        // A made-up station: redirects once, then sound, an empty block, a title.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray asked;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray request = s->readAll();
+                asked += request;
+                if (request.startsWith("GET /old")) {
+                    s->write("HTTP/1.1 302 Found\r\nLocation: /live\r\nContent-Length: 0\r\n\r\n");
+                } else if (request.startsWith("GET /quiet")) {
+                    s->write("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\n\r\nsoundsound");
+                } else {
+                    QByteArray block = "StreamTitle='Sine - Lazy Sunday';";
+                    block.resize(48, '\0');
+                    s->write("HTTP/1.0 200 OK\r\nicy-metaint: 16\r\n\r\n" + QByteArray(16, 'a') + '\0'
+                             + QByteArray(16, 'b') + char(3) + block);
+                }
+            });
+        });
+        const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        StationTitles names(nullptr, [](const QUrl &, QObject *, std::function<void(bool)> done) { done(true); });
+        QSignalSpy titles(&names, &StationTitles::title), silent(&names, &StationTitles::silent);
+        names.start(QUrl(base + "/old"));
+        QTRY_COMPARE(titles.size(), 1);
+        QCOMPARE(titles.first().at(0).toString(), QString("Sine - Lazy Sunday"));
+        QVERIFY(asked.toLower().contains("icy-metadata: 1"));    // header names are of any case
+        names.start(QUrl(base + "/quiet"));
+        QTRY_COMPARE(silent.size(), 1);
+        QCOMPARE(titles.size(), 1);
+        // Left to itself, it asks nothing at home.
+        StationTitles careful;
+        const int before = asked.size();
+        careful.start(QUrl(base + "/live"));
+        QTest::qWait(200);
+        QCOMPARE(asked.size(), before);
+    }
+
     void findingOneListLeavesTheOthersAlone() {
         QTemporaryDir dir;
         Store store(dir.filePath("songbook.sqlite3"));
@@ -2789,9 +3253,11 @@ private slots:
 
     void onlyPublicAddressesAreOpened() {
         for (const char *closed : {"127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.10", "169.254.3.4", "100.64.0.1",
-                                   "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd12:3456::1", "::ffff:192.168.1.1"})
+                                   "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd12:3456::1", "::ffff:192.168.1.1",
+                                   "::192.168.1.1", "64:ff9b::192.168.1.1", "64:ff9b:1::1", "2002:c0a8:101::1",
+                                   "2001:0:4136:e378::1", "100::1", "fec0::1"})
             QVERIFY2(!StationCheck::isPublic(QHostAddress(QString(closed))), closed);
-        for (const char *open : {"8.8.8.8", "1.1.1.1", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.4.4"})
+        for (const char *open : {"8.8.8.8", "1.1.1.1", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.4.4", "64:ff9b::8.8.8.8"})
             QVERIFY2(StationCheck::isPublic(QHostAddress(QString(open))), open);
 
         // This computer is never opened: not even to see if it's a station.
@@ -2960,7 +3426,7 @@ private slots:
     }
 
     void genresAreFoundOnlineForHisSongs() {
-        QCOMPARE(Genres::cleanTitle(QString::fromUtf8("Tide Marks (Official Video) [mRD0-GxqHVo] | 4K ft. Someone")), QString("Tide Marks"));
+        QCOMPARE(Genres::cleanTitle(QString::fromUtf8("Tide Marks (Official Video) [aB3x-Kd9QwE] | 4K ft. Someone")), QString("Tide Marks"));
         QCOMPARE(Genres::cleanTitle(QString::fromUtf8("lantern (slowed) (lyrics)")), QString("lantern"));
         QCOMPARE(Genres::cleanTitle(QString::fromUtf8("Blue Window \xef\xbd\x9c Arlo Penn \xef\xbd\x9c Full Video Song")), QString("Blue Window"));
         QCOMPARE(Genres::cleanTitle("Tide Tide  Official Lyrical Video  Ines Vale"), QString("Tide Tide Ines Vale"));
@@ -2976,8 +3442,8 @@ private slots:
         QVERIFY(!Genres::sameSong("Drift Drift", "Nico Vale", "Something Else Entirely", "Nico Vale"));
         // Real cases: anyone's "Imagine", another artist's "Not Enough".
         QVERIFY(!Genres::sameSong("imagine", "", "Imagine", "John Lennon"));
-        QVERIFY(!Genres::sameSong("Not Enough", "Nova", "Not Enough", "Some Rock Band"));
-        QVERIFY(Genres::sameSong("Not Enough", "Nova", "Not Enough", "Nova & Sam Reed"));
+        QVERIFY(!Genres::sameSong("Not Enough", "Marlo", "Not Enough", "Some Rock Band"));
+        QVERIFY(Genres::sameSong("Not Enough", "Marlo", "Not Enough", "Marlo & Sam Reed"));
 
         QTemporaryDir dir;
         QDir().mkpath(dir.filePath("music"));
@@ -3407,6 +3873,53 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!away.loading(), 12000);
         QVERIFY(away.error().startsWith("Couldn't reach the dictionary"));
 
+        // The offline dictionary: downloaded when asked, checked, read, deleted.
+        {
+            const QString from = dir.filePath("wn-src");
+            QDir().mkpath(from + "/oewn");
+            const auto file = [&](const QString &name, const QByteArray &body) {
+                QFile f(from + "/oewn/" + name);
+                if (f.open(QIODevice::WriteOnly))
+                    f.write(body);
+            };
+            const QByteArray first = "00000000 30 v 01 run 0 000 | move fast on foot; \"Don't run in the hall\"  \n";
+            file("data.verb", first);
+            file("index.verb", "run v 2 0 2 2 00000000 00000000  \n");
+            file("verb.exc", "ran run\n");
+            file("data.noun", "00000000 05 n 01 box 0 000 | a container  \n");
+            file("index.noun", "box n 1 0 1 1 00000000  \nrun n 1 0 1 1 00000000  \n");
+            QCOMPARE(QProcess::execute("bsdtar", {"-a", "-cf", from + ".zip", "-C", from, "oewn"}), 0);
+            QFile packed(from + ".zip");
+            QVERIFY(packed.open(QIODevice::ReadOnly));
+            const QByteArray zip = packed.readAll();
+            api.bodies.insert("/wn.zip", zip);
+            Dictionary own(dir.filePath("own/meanings.json"), "http://127.0.0.1:9/");
+            own.setSource("offline");
+            own.setOfflinePiece(api.address() + "/wn.zip", QByteArray(64, '0'), zip.size());
+            QVERIFY(!own.offlineInstalled());
+            own.downloadOffline();
+            QTRY_COMPARE(own.downloading(), -1);
+            QVERIFY(!own.offlineInstalled() && !own.downloadError().isEmpty());
+            own.setOfflinePiece(api.address() + "/wn.zip", QCryptographicHash::hash(zip, QCryptographicHash::Sha256).toHex(), zip.size());
+            own.downloadOffline();
+            QTRY_COMPARE_WITH_TIMEOUT(own.downloading(), -1, 20000);
+            QVERIFY(own.offlineInstalled() && own.downloadError().isEmpty());
+            own.lookUp("Ran.");
+            QCOMPARE(own.meanings().size(), 1);
+            const QVariantMap verb = own.meanings().at(0).toMap();
+            QCOMPARE(verb.value("part").toString(), QString::fromUtf8("verb \xc2\xb7 run"));
+            const QVariantMap d = verb.value("definitions").toList().at(0).toMap();
+            QCOMPARE(d.value("text").toString(), QString("move fast on foot"));
+            QCOMPARE(d.value("example").toString(), QString("Don't run in the hall"));
+            own.lookUp("run");    // the noun has one meaning, the verb two: the verb first
+            QCOMPARE(own.meanings().size(), 2);
+            QCOMPARE(own.meanings().at(0).toMap().value("part").toString(), QString("verb"));
+            own.lookUp("boxes");
+            QCOMPARE(own.meanings().at(0).toMap().value("part").toString(), QString::fromUtf8("noun \xc2\xb7 box"));
+            own.removeOffline();
+            QVERIFY(!own.offlineInstalled());
+        }
+
         // The word under the pointer in a paragraph, as a Text item lays it out.
         QFont font = QGuiApplication::font();
         font.setPixelSize(20);
@@ -3562,6 +4075,39 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(ended.size(), 0);
         QCOMPARE(aloud.voice(), model);
+    }
+
+    void aNewVoiceIsTheOneHeard() {
+        QTemporaryDir dir;
+        const QString first = fakeVoices(dir.filePath("voices"));
+        const QString second = QFileInfo(first).absolutePath() + "/zz_second.onnx";
+        QVERIFY(QFile::copy(first, second) && QFile::copy(first + ".json", second + ".json"));
+        const QString args = dir.filePath("args.txt");
+        const auto made = [&args](const QString &voice) {
+            QFile f(args);
+            return f.open(QIODevice::ReadOnly) && f.readAll().contains(voice.toUtf8());
+        };
+        qputenv("FAKE_PIPER_ARGS", args.toUtf8());
+        ReadAloud aloud({dir.filePath("voices")}, first);
+        aloud.setMuted(true);
+        // Chosen while its sample is still playing: it stays chosen.
+        aloud.preview(second);
+        aloud.useVoice(second);
+        QCOMPARE(aloud.voice(), second);
+        QTest::qWait(900);
+        QCOMPARE(aloud.voice(), second);
+        // Chosen while paused: nothing of the old voice is left to carry on with.
+        aloud.useVoice(first);
+        QFile::remove(args);
+        aloud.start({"One sentence here. And another one."}, 0, 0);
+        QTRY_VERIFY(made(first));
+        aloud.pause();
+        aloud.useVoice(second);
+        QVERIFY(!made(second));
+        aloud.resume();
+        QTRY_VERIFY(made(second));
+        aloud.stop();
+        qunsetenv("FAKE_PIPER_ARGS");
     }
 
     void readAloudGoesSentenceBySentenceToTheChaptersEnd() {
@@ -3907,8 +4453,8 @@ private slots:
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open());
         writeText(dir.filePath("stars.json"), QString::fromUtf8(QJsonDocument(QJsonArray{
-            QJsonObject{{"uuid", ""}, {"name", "Night Lofi"}, {"url", "http://stream.example.org/lofi"}},
-            QJsonObject{{"uuid", "abc"}, {"name", "Тихая волна"}, {"url", "https://listen.example.org/6262"}},
+            QJsonObject{{"uuid", ""}, {"name", "Night Owl"}, {"url", "http://stream.example.org/lofi"}},
+            QJsonObject{{"uuid", "abc"}, {"name", "Тихий сад"}, {"url", "https://listen.example.org/6262"}},
             QJsonObject{{"uuid", ""}, {"name", "Not A Stream"}, {"url", "file:///etc/passwd"}}}).toJson()));
         Radio radio(&store, "http://127.0.0.1:9");
         // No stars file: nothing to do.
@@ -3919,7 +4465,7 @@ private slots:
             if (v.toMap().value("liked").toBool())
                 favourites << v.toMap().value("name").toString();
         favourites.sort();
-        QCOMPARE(favourites, (QStringList{"Night Lofi", "Тихая волна"}));
+        QCOMPARE(favourites, (QStringList{"Night Owl", "Тихий сад"}));
         QCOMPARE(radio.streamOf("radio:abc"), QUrl("https://listen.example.org/6262"));
         QCOMPARE(radio.streamOf(Radio::keyOf("http://stream.example.org/lofi")), QUrl("http://stream.example.org/lofi"));
         // Again: nothing new, and nothing unliked.
@@ -4188,7 +4734,13 @@ private slots:
         Store store(dir.filePath("songbook.sqlite3"));
         QVERIFY(store.open());
         Radio radio(&store, api.address());
+        // Lists on this computer are refused, until the test allows them.
         radio.configure(file, dir.filePath("cliamp"), api.address() + "/stations");
+        QTest::qWait(300);
+        for (const QVariant &v : radio.home())
+            QVERIFY(v.toMap().value("name") != "Net Station");
+        radio.setAllowLocal(true);
+        radio.refresh();
 
         auto headers = [&] {
             QStringList out;
@@ -4585,6 +5137,53 @@ private slots:
 
         Voices voices(dir.filePath("voices"), api.address() + "/");
         voices.setMuted(true);
+        // Kokoro: nothing until asked; each archive checked, unpacked, removable.
+        {
+            const auto archive = [&](const QString &top, const QString &file, bool program) {
+                const QString from = dir.filePath("pack-" + top);
+                QDir().mkpath(from + '/' + top + '/' + QFileInfo(file).path());
+                QFile f(from + '/' + top + '/' + file);
+                if (!f.open(QIODevice::WriteOnly))
+                    return Kokoro::Piece{};
+                f.write("#!/bin/sh\n");
+                f.close();
+                if (program)
+                    f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+                QProcess::execute("tar", {"-cjf", from + ".tar.bz2", "-C", from, top});
+                QFile packed(from + ".tar.bz2");
+                if (!packed.open(QIODevice::ReadOnly))
+                    return Kokoro::Piece{};
+                const QByteArray bytes = packed.readAll();
+                api.bodies.insert("/" + top + ".tar.bz2", bytes);
+                return Kokoro::Piece{QUrl(api.address() + "/" + top + ".tar.bz2"),
+                                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex(), bytes.size()};
+            };
+            Kokoro::Source source;
+            source.engine = archive("engine-1", "bin/sherpa-onnx-offline-tts", true);
+            source.packs = {{"full", "model.onnx", archive("full-1", "model.onnx", false)},
+                            {"small", "model.int8.onnx", archive("small-1", "model.int8.onnx", false)}};
+            source.packs[1].piece.sha256 = QByteArray(64, '0');
+            voices.setKokoro(source);
+            QCOMPARE(voices.packs().size(), 2);
+            QVERIFY(!voices.packs().first().toMap().value("installed").toBool());
+            QVERIFY(!QDir(dir.filePath("voices/kokoro")).exists());
+
+            QSignalSpy refused(&voices, &Voices::failed);
+            voices.download("kokoro-small");
+            QTRY_COMPARE_WITH_TIMEOUT(refused.size(), 1, 20000);
+            QVERIFY(!QDir(dir.filePath("voices/kokoro/small")).exists());
+
+            QSignalSpy arrived(&voices, &Voices::downloaded);
+            voices.download("kokoro-full");
+            QTRY_VERIFY_WITH_TIMEOUT(voices.packs().first().toMap().value("installed").toBool(), 20000);
+            QTRY_COMPARE(arrived.size(), 1);
+            QCOMPARE(arrived.first().at(1).toString(), QString("kokoro:full:af_bella"));
+            QVERIFY(voices.downloading().isEmpty());
+            ReadAloud reads({dir.filePath("voices")}, "kokoro:full:am_adam");
+            QCOMPARE(reads.voice(), QString("kokoro:full:am_adam"));
+            QVERIFY(voices.remove("kokoro-full"));
+            QVERIFY(!QDir(dir.filePath("voices/kokoro")).exists());
+        }
         voices.load();
         QTRY_COMPARE(voices.catalogue().size(), 3);
         voices.setFilter("italy");
@@ -4792,8 +5391,13 @@ private slots:
         Radio radio(&store, "http://127.0.0.1:1");
         radio.configure(dir.filePath("radios.toml"), dir.filePath("no-cliamp"), QString());
         engine.rootContext()->setContextProperty("radio", &radio);
+        QString none;
+        QVERIFY(AddonRun::writeExample(dir.filePath("addons/librivox"), &none));
+        Addons addons(dir.filePath("addons"), &prefs);
+        engine.rootContext()->setContextProperty("addons", &addons);
         engine.rootContext()->setContextProperty("placedByShell", false);
         engine.rootContext()->setContextProperty("storeError", QString());
+        engine.rootContext()->setContextProperty("guideTopics", guide::topics());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -4862,6 +5466,7 @@ private slots:
         choose(0);
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(list->property("count").toInt(), home(5));
+        QTRY_COMPARE(list->property("currentIndex").toInt(), at(0));    // the list has settled
         QTest::keyClick(window, Qt::Key_Down);
         QTRY_COMPARE(list->property("currentIndex").toInt(), at(1));
         QTest::keyClick(window, Qt::Key_Escape);
@@ -5047,6 +5652,13 @@ private slots:
             return heart && heart->isVisible();
         };
         QTRY_VERIFY(findHeart());
+        // Two buttons and ⋯; the rest is in the menu. Rows are one height.
+        {
+            auto *row = qvariant_cast<QQuickItem *>(list->property("currentItem"));
+            QVERIFY(item(row, "rowAction-play") && item(row, "rowMore"));
+            QVERIFY(!item(row, "rowAction-queue") && !item(row, "rowAction-trash"));
+            QCOMPARE(qRound(row->height()), 40);
+        }
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centre(heart));
         QTRY_COMPARE(likes.entries().size(), 1);
         QTRY_COMPARE(list->property("currentIndex").toInt(), at(2));    // still the same song
@@ -5056,6 +5668,117 @@ private slots:
         QTRY_VERIFY(findHeart());
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centre(heart));
         QTRY_COMPARE(likes.entries().size(), 0);
+        // Asked for at the window's foot, the menu opens upward, all of it in.
+        {
+            QMetaObject::invokeMethod(window, "openRowMenu", Q_ARG(QVariant, at(2)), Q_ARG(QVariant, 40),
+                                      Q_ARG(QVariant, window->height() - 20));
+            QTRY_VERIFY(rowMenu->property("opened").toBool());
+            const qreal y = rowMenu->property("y").toReal(), h = rowMenu->property("height").toReal();
+            QVERIFY2(y >= 0 && h > 100 && y + h <= window->height(), qPrintable(QString("%1 %2").arg(y).arg(h)));
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!rowMenu->property("visible").toBool());
+        }
+        // A wide window has two columns; the player keeps its size in the left one.
+        {
+            const QSize size = window->size();
+            auto *strip = item(window->contentItem(), "seekBar");
+            auto *side = item(window->contentItem(), "sideList");
+            QVERIFY(!side->isVisible());
+            for (int width : {900, 1280}) {
+                window->resize(width, size.height());
+                QTRY_VERIFY(window->property("wide").toBool());
+                QTRY_COMPARE(qRound(strip->width()), 344);
+                QVERIFY(side->isVisible());
+                QTRY_COMPARE(qRound(list->mapToScene({0, 0}).x()), 384);
+                QTRY_COMPARE(qRound(list->width()), width - 384);
+            }
+            window->resize(size);
+            QTRY_VERIFY(!window->property("wide").toBool());
+            QTRY_COMPARE(qRound(list->width()), size.width());
+        }
+        // A page of an add-on: a list, a search box, and nothing of its own.
+        {
+            FakePage fake;
+            const int was = list->property("currentIndex").toInt();
+            window->setProperty("pages", QVariantList{QVariantMap{{"id", "fake"}, {"name", "Fake"},
+                                                                  {"source", QVariant::fromValue<QObject *>(&fake)}}});
+            QMetaObject::invokeMethod(window, "show", Q_ARG(QVariant, "page:fake"));
+            QTRY_COMPARE(list->property("count").toInt(), 1);
+            QVERIFY(item(window->contentItem(), "tab-page:fake"));
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(window->property("crumb").toString(), QString("Fake / A folder"));
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(fake.played, QString("b"));
+            QTest::keyClick(window, Qt::Key_Backspace);
+            QTRY_COMPARE(window->property("crumb").toString(), QString());
+            QTest::keyClick(window, '/');
+            QTest::keyClick(window, 'x');
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(fake.searched, QString("x"));
+            QMetaObject::invokeMethod(window, "show", Q_ARG(QVariant, "library"));
+            window->setProperty("pages", QVariantList());
+            QTRY_VERIFY(list->property("count").toInt() > was);
+            list->setProperty("currentIndex", was);
+        }
+        // Ctrl+K knows the tags: for the chosen song, and the page of them.
+        {
+            QVariant got;
+            QMetaObject::invokeMethod(window, "commandList", Q_RETURN_ARG(QVariant, got));
+            QStringList names;
+            for (const QVariant &c : got.value<QJSValue>().toVariant().toList())
+                names << c.toMap().value("name").toString();
+            QVERIFY2(names.contains("Show your tags") && names.contains(QString::fromUtf8("Tag the chosen song…")), qPrintable(names.join('|')));
+            QVERIFY2(names.contains("Kept from the radio") && names.contains("Rediscover") && names.contains(QString::fromUtf8("Add the chosen song to a list…")),
+                     qPrintable(names.join('|')));
+            // Your own names are offered once something is typed.
+            QObject *box = window->findChild<QObject *>("commands");
+            QObject *field = qvariant_cast<QObject *>(window->property("commandField"));
+            QVERIFY(box && field);
+            const QString mine = lists.create("Night drive");
+            QVERIFY(!mine.isEmpty());
+            const auto offered = [&](const QString &typed) {
+                field->setProperty("text", typed);
+                QStringList out;
+                for (const QVariant &c : box->property("found").value<QJSValue>().toVariant().toList())
+                    out << c.toMap().value("name").toString();
+                return out;
+            };
+            QMetaObject::invokeMethod(box, "open");
+            QVERIFY(!offered("").contains("Open Night drive"));
+            QVERIFY2(offered("night").contains("Open Night drive"), qPrintable(offered("night").join('|')));
+            QMetaObject::invokeMethod(box, "close");
+            QTRY_VERIFY(!box->property("visible").toBool());
+            field->setProperty("text", "");
+            lists.remove(mine);
+        }
+        // A song kept from the radio is under Your music too.
+        {
+            const int was = list->property("currentIndex").toInt();
+            QVERIFY(radio.keepHeard("Kept - Tune", "radio:x"));
+            QMetaObject::invokeMethod(window, "show", Q_ARG(QVariant, "kept"));
+            QTRY_COMPARE(list->property("count").toInt(), radio.heard().size());
+            QCOMPARE(window->property("crumb").toString(), QString("Your music / Kept from the radio"));
+            const QString id = radio.heard().first().toMap().value("id").toString();
+            QTest::keyClick(window, Qt::Key_Backspace);
+            QTRY_COMPARE(window->property("view").toString(), QString("library"));
+            radio.forgetHeard(id);
+            list->setProperty("currentIndex", was);
+        }
+        // Settings is the same size on every tab.
+        {
+            auto *box = window->findChild<QObject *>("settings");
+            QMetaObject::invokeMethod(box, "open");
+            QTRY_VERIFY(box->property("opened").toBool());
+            QSet<int> heights;
+            for (int tab = 0; tab < 6; ++tab) {
+                box->setProperty("tab", tab);
+                QTest::qWait(30);
+                heights << qRound(box->property("height").toReal());
+            }
+            QCOMPARE(heights.size(), 1);
+            QMetaObject::invokeMethod(box, "close");
+            QTRY_VERIFY(!box->property("visible").toBool());
+        }
         // The Menu key opens the chosen row's menu; Esc closes it.
         QTest::keyClick(window, Qt::Key_Menu);
         QTRY_VERIFY(rowMenu->property("opened").toBool());
@@ -5175,6 +5898,15 @@ private slots:
         QQuickItem *reader = nullptr;
         QTRY_VERIFY((reader = item(window->contentItem(), "reader")) != nullptr);
         QTRY_VERIFY(reader->hasActiveFocus());
+        // Close has its name, and no tool lies under it.
+        {
+            reader->setProperty("chrome", true);
+            auto *close = item(window->contentItem(), "readerClose");
+            auto *tools = item(window->contentItem(), "readerTools");
+            QVERIFY(close && tools);
+            QTRY_VERIFY(tools->mapToScene({tools->width(), 0}).x() <= close->mapToScene({0, 0}).x());
+            reader->setProperty("chrome", false);
+        }
         QTest::keyClick(window, Qt::Key_C);
         auto *chapterBox = window->findChild<QObject *>("chapters");
         QTRY_VERIFY(chapterBox->property("opened").toBool());
@@ -5369,31 +6101,18 @@ private slots:
                 }
         }
         QTest::qWait(200);    // the list scrolls the chosen row into view on its next frame
-        // The chosen online song shows a download button; a click saves it.
-        QQuickItem *save = nullptr;
-        std::function<void(QQuickItem *)> look = [&](QQuickItem *i) {
-            if (i->objectName() == "downloadButton" && i->isVisible())
-                save = i;
-            for (QQuickItem *c : i->childItems())
-                look(c);
-        };
-        // The chosen row's (the pointer may rest on another, which shows one too).
-        QTRY_VERIFY([&] {
-            save = nullptr;
-            if (auto *row = qvariant_cast<QQuickItem *>(list->property("currentItem")))
-                look(row);
-            return save != nullptr;
-        }());
+        // D saves the chosen online song.
         const QString first = online.results().value("yt").toList().at(0).toMap().value("path").toString();
         QVERIFY(tone(dir.filePath("saved.opus"), 1));
         qputenv("FAKE_SONG", dir.filePath("saved.opus").toUtf8());    // what the stand-in yt-dlp hands out
         QSignalSpy saved(&downloads, &Downloads::finished);
         QSignalSpy failedSave(&downloads, &Downloads::failed);
-        QTest::mouseMove(window, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, save->mapToScene(QPointF(save->width() / 2, save->height() / 2)).toPoint());
+        QVERIFY(QQmlExpression(qmlContext(window), window, QString("radioFound['%1'] = true").arg(first)).evaluate().toBool());
+        QTest::keyClick(window, Qt::Key_D);
         QTRY_VERIFY_WITH_TIMEOUT(saved.size() == 1 || failedSave.size() == 1, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(saved.size() == 1, 10000);
         QCOMPARE(saved.at(0).at(0).toString(), first);
+        QTRY_VERIFY(tags.tagsAt(saved.at(0).at(1).toString()).contains("Radio"));
         qunsetenv("FAKE_SONG");
         // Shift+Y: a YouTube mix from the song chosen; the radio page keeps it.
         QSignalSpy mixed(&mixes, &Mixes::started);
@@ -5448,6 +6167,26 @@ private slots:
             QMetaObject::invokeMethod(settings, "open");    // the keys below start from the top again
             QTRY_VERIFY(settings->property("opened").toBool());
         }
+        // Parts can be hidden, one always stays; an add-on gets a button.
+        {
+            auto shows = [&](const char *id, bool on) {
+                QVariant done;
+                QMetaObject::invokeMethod(window, "setShown", Q_RETURN_ARG(QVariant, done),
+                                          Q_ARG(QVariant, QString(id)), Q_ARG(QVariant, on));
+                return done.toBool();
+            };
+            const QString before = window->property("view").toString();
+            auto go = [&](const char *view) { QMetaObject::invokeMethod(window, "show", Q_ARG(QVariant, QString(view))); };
+            QVERIFY(shows("song", false));
+            QCOMPARE(window->property("view").toString(), QString("radio"));
+            go("library");
+            QCOMPARE(window->property("view").toString(), QString("radio"));
+            QVERIFY(shows("book", false));
+            QVERIFY(!shows("radio", false));
+            QVERIFY(shows("song", true));
+            QVERIFY(shows("book", true));
+            go(qPrintable(before));
+        }
         settings->setProperty("tab", 1);
         QVERIFY(radio.hideBroken());
         QTest::keyClick(window, Qt::Key_Down);
@@ -5462,6 +6201,10 @@ private slots:
         QTest::keyClick(window, Qt::Key_Tab);
         QCOMPARE(settings->property("tab").toInt(), 2);
         QTest::keyClick(window, Qt::Key_Escape);
+        if (settings->property("narrow").toBool()) {    // a narrow window goes back to the menu first
+            QVERIFY(settings->property("inMenu").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+        }
         QTRY_VERIFY(!settings->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
@@ -5507,13 +6250,25 @@ private slots:
                 auto *button = item(window->contentItem(), name);
                 return button && button->isVisible();
             };
+            // Each player button keeps its place from page to page.
+            auto places = [&] {
+                QList<int> x;
+                for (const char *name : {"sleepMark", "previous", "playButton", "next", "settingsButton"})
+                    x << qRound(item(window->contentItem(), name)->mapToScene({0, 0}).x());
+                return x;
+            };
+            QTRY_COMPARE(window->property("slide").toInt(), 0);
+            const QList<int> onSong = places();
             QTest::keyClick(window, Qt::Key_9);
             QTRY_COMPARE(window->property("deck").toString(), QString("radio"));
+            QTRY_COMPARE(window->property("slide").toInt(), 0);
+            QTRY_COMPARE(places(), onSong);
             QVERIFY(!shown("shuffle") && !shown("repeat") && !shown("lyricsButton") && !shown("place-queue"));
             QVERIFY(shown("findSong") && shown("likeButton"));
             QTest::keyClick(window, Qt::Key_8);
             QTRY_COMPARE(window->property("deck").toString(), QString("book"));
             QVERIFY(shown("speed") && shown("back") && shown("forward") && shown("bookmarkButton") && shown("chaptersButton"));
+            QTRY_COMPARE(places(), onSong);
             QVERIFY(!shown("shuffle") && !shown("likeButton"));
             // Space listens to the book from the card, the reader out of
             // sight; the place is kept, and the text opens where it got to.
@@ -5597,6 +6352,232 @@ private slots:
         player.stop();
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+
+        // Ctrl+K: a few letters and Enter do it.
+        {
+            auto *box = window->findChild<QObject *>("commands");
+            window->requestActivate();
+            QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+            QTRY_VERIFY(box->property("opened").toBool());
+            auto *field = window->findChild<QQuickItem *>("commandField");
+            QTRY_VERIFY(field->hasActiveFocus());
+            for (const char c : QByteArray("all ke"))
+                QTest::keyClick(window, c);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!box->property("visible").toBool());
+            auto *keys = window->findChild<QObject *>("help");
+            QTRY_VERIFY(keys->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!keys->property("visible").toBool());
+        }
+
+        // An assistant's requests the window answers: settings and pages.
+        {
+            auto ai = [&](const QJsonObject &r) {
+                QVariant done;
+                QMetaObject::invokeMethod(window, "aiDo", Q_RETURN_ARG(QVariant, done),
+                                          Q_ARG(QVariant, QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact))));
+                return QJsonDocument::fromJson(done.toString().toUtf8()).object();
+            };
+            const QString all = ai({{"do", "settings"}}).value("said").toString();
+            QVERIFY(all.contains("Hide slow ones: off"));
+            QVERIFY(!all.contains("AI control") && !all.contains("Last.fm key"));
+            QString slow;
+            for (const QString &line : all.split('\n'))
+                if (line.contains("Hide slow ones"))
+                    slow = line.left(line.lastIndexOf(':'));
+            QVERIFY(ai({{"do", "set"}, {"name", slow}, {"value", "on"}}).value("ok").toBool());
+            QVERIFY(radio.hideSlow());
+            QVERIFY(!ai({{"do", "set"}, {"name", slow}, {"value", "maybe"}}).value("ok").toBool());
+            QVERIFY(ai({{"do", "set"}, {"name", slow}, {"value", "off"}}).value("ok").toBool());
+            QVERIFY(!radio.hideSlow());
+            QVERIFY(!ai({{"do", "set"}, {"name", "General › Add-ons › AI control"}, {"value", "off"}}).value("ok").toBool());
+            const int volume = player.volume();
+            ai({{"do", "volume"}, {"level", 40}});
+            QCOMPARE(player.volume(), 40);
+            player.setVolume(volume);
+            QVERIFY(ai({{"do", "show"}, {"page", "radio"}}).value("ok").toBool());
+            QCOMPARE(window->property("view").toString(), QString("radio"));
+            QVERIFY(ai({{"do", "stations"}}).value("ok").toBool());
+            QVERIFY(ai({{"do", "pause"}}).isEmpty());    // left to the player
+            QVERIFY(!ai({{"do", "play"}, {"ids", QJsonArray{"yt:../../x"}}}).value("ok").toBool());
+            // Lists: made when new, played by name, whatever the letters' case.
+            const QString song = "yt:aaaaaaaaaaa";
+            QVERIFY(ai({{"do", "list_add"}, {"name", "By AI"}, {"ids", QJsonArray{song}}, {"names", QJsonObject{{song, "A tune"}}}}).value("ok").toBool());
+            QVERIFY(ai({{"do", "lists"}}).value("said").toString().contains("By AI"));
+            QVERIFY(!ai({{"do", "play"}, {"ids", QJsonArray{"list:nobody"}}}).value("ok").toBool());
+            QVERIFY(ai({{"do", "books"}}).value("ok").toBool() && ai({{"do", "up_next"}}).value("ok").toBool());
+            QVERIFY(ai({{"do", "kept"}}).value("ok").toBool() && ai({{"do", "tags"}}).value("ok").toBool());
+            for (const QVariant &l : lists.entries())
+                if (l.toMap().value("name") == "By AI")
+                    lists.remove(l.toMap().value("id").toString());
+            ai({{"do", "show"}, {"page", "songs"}});
+        }
+
+        // Enter on a show opens it; Enter on an episode plays it.
+        {
+            // The bottom row shows every name or none, whatever the width.
+            const QSize size = window->size();
+            QList<bool> seen;
+            for (int width = 320; width <= 900; width += 20) {
+                window->resize(width, size.height());
+                QTest::qWait(30);
+                QList<bool> shown;
+                for (const char *id : {"song", "radio", "book"}) {
+                    auto *label = item(window->contentItem(), QString("tabName-") + id);
+                    if (label)
+                        shown << label->isVisible();
+                }
+                QVERIFY(shown.size() >= 3);
+                QVERIFY2(shown.count(shown.first()) == shown.size(), qPrintable(QString::number(width)));
+                seen << shown.first();
+            }
+            QVERIFY(seen.contains(true));
+            window->resize(size);
+            // The tour ends at the guide, which keeps the keys after the tour is gone.
+            auto *tour = window->findChild<QObject *>("tour");
+            QVERIFY(tour && QMetaObject::invokeMethod(tour, "open"));
+            QTRY_VERIFY(tour->property("opened").toBool());
+            for (int i = 0; i < 4; ++i)
+                QTest::keyClick(window, Qt::Key_Right);
+            QCOMPARE(tour->property("step").toInt(), 4);
+            QTest::keyClick(window, Qt::Key_O);
+            auto *fromTour = window->findChild<QObject *>("guide");
+            QTRY_VERIFY(fromTour->property("opened").toBool() && !tour->property("visible").toBool());
+            QTest::keyClick(window, Qt::Key_J);
+            QTest::keyClick(window, Qt::Key_J);
+            QCOMPARE(fromTour->property("pick").toInt(), 2);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!fromTour->property("visible").toBool());
+            // Opened by name (Ctrl+K), it keeps them too.
+            auto *byName = window->findChild<QObject *>("commands");
+            QVERIFY(byName);
+            QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+            QTRY_VERIFY(byName->property("opened").toBool());
+            for (const Qt::Key key : {Qt::Key_G, Qt::Key_U, Qt::Key_I, Qt::Key_D, Qt::Key_E})
+                QTest::keyClick(window, key);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(fromTour->property("opened").toBool() && !byName->property("visible").toBool());
+            QTest::keyClick(window, Qt::Key_J);
+            QCOMPARE(fromTour->property("pick").toInt(), 1);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!fromTour->property("visible").toBool());
+            // And opened from Settings.
+            auto *settings = window->findChild<QObject *>("settings");
+            QVERIFY(settings && QMetaObject::invokeMethod(settings, "open"));
+            QTRY_VERIFY(settings->property("opened").toBool());
+            settings->setProperty("toGuide", true);    // as its Guide row does
+            QVERIFY(QMetaObject::invokeMethod(settings, "close"));
+            QTRY_VERIFY(fromTour->property("opened").toBool() && !settings->property("visible").toBool());
+            QTest::keyClick(window, Qt::Key_J);
+            QCOMPARE(fromTour->property("pick").toInt(), 1);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!fromTour->property("visible").toBool());
+            // The guide has the keys while it is open: none reaches the list.
+            auto *guidePage = window->findChild<QObject *>("guide");
+            QVERIFY(guidePage);
+            const QString view = window->property("view").toString();
+            QVERIFY(QMetaObject::invokeMethod(guidePage, "open"));
+            QTRY_VERIFY(guidePage->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_J);
+            QCOMPARE(guidePage->property("pick").toInt(), 1);
+            QTest::keyClick(window, Qt::Key_Return);
+            QCOMPARE(guidePage->property("topic").toInt(), 1);
+            QTest::keyClick(window, Qt::Key_Backspace);
+            QCOMPARE(guidePage->property("topic").toInt(), -1);
+            QTest::keyClick(window, Qt::Key_Slash);
+            for (const Qt::Key key : {Qt::Key_M, Qt::Key_A, Qt::Key_R, Qt::Key_K})
+                QTest::keyClick(window, key);
+            QTRY_VERIFY(guidePage->property("words").toString() == "mark");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!guidePage->property("opened").toBool());
+            QCOMPARE(window->property("view").toString(), view);
+            // An add-on someone shared: from Settings, looked at, added off, removed.
+            auto *sized = qobject_cast<QQuickWindow *>(window);
+            const QSize before = sized->size();
+            sized->resize(900, 700);
+            QTemporaryDir shared;
+            for (const char *name : {"addon.json", "main.js"})
+                QVERIFY(QFile::copy(QFINDTESTDATA("../src/addon-example/") + name, shared.filePath(name)));
+            auto *addonBox = window->findChild<QObject *>("addonBox");
+            QVERIFY(addonBox && QMetaObject::invokeMethod(settings, "open"));
+            QTRY_VERIFY(settings->property("opened").toBool());
+            settings->setProperty("tab", 4);
+            QVERIFY(QMetaObject::invokeMethod(addonBox, "open"));
+            QTRY_VERIFY(addonBox->property("opened").toBool());
+            const int had = addons.all().size();
+            for (const QChar &c : shared.path())
+                QTest::keyClick(window, c.toLatin1());
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(addons.offer().contains("id"));
+            const QString grabs = qEnvironmentVariable("SONGBOOK_GRABS");
+            const auto grab = [&](const char *name) {
+                if (!grabs.isEmpty()) {
+                    QTest::qWait(250);
+                    qobject_cast<QQuickWindow *>(window)->grabWindow().save(grabs + "/" + name);
+                }
+            };
+            grab("addon-look.png");
+            const QString added = addons.offer().value("id").toString();
+            QVERIFY(addons.add());
+            QCOMPARE(addons.all().size(), had + 1);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!addonBox->property("visible").toBool());
+            QVERIFY(settings->property("opened").toBool());    // back where it was opened
+
+            // Its own page: switched on it is in the menu; removed, it is gone.
+            auto *content = qvariant_cast<QQuickItem *>(settings->property("contentItem"));
+            const auto click = [&](QQuickItem *on, Qt::MouseButton button) {
+                QTest::mouseClick(window, button, Qt::NoModifier, on->mapToScene(QPointF(on->width() / 2, on->height() / 2)).toPoint());
+            };
+            addons.setOn(added, true);
+            const QString entry = "settingsTab-x:" + added;
+            QQuickItem *mine = nullptr;
+            QTRY_VERIFY((mine = item(content, qPrintable(entry))) != nullptr);
+            grab("settings-all.png");
+            click(mine, Qt::LeftButton);
+            QCOMPARE(settings->property("tab").toInt(), 5);
+            QQuickItem *gone = nullptr;
+            QTRY_VERIFY((gone = item(content, "addonRemove")) != nullptr);
+            grab("settings-one.png");
+            QTest::qWait(50);
+            click(mine = item(content, qPrintable(entry)), Qt::RightButton);
+            auto *menu = window->findChild<QObject *>("rowMenu");
+            QTRY_VERIFY(menu->property("opened").toBool());
+            grab("settings-menu.png");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QVERIFY(settings->property("opened").toBool());
+            const QByteArray data = qgetenv("XDG_DATA_HOME");
+            QVERIFY(QDir().mkpath(shared.filePath("data")));
+            qputenv("XDG_DATA_HOME", shared.filePath("data").toUtf8());
+            const auto back = qScopeGuard([&] { data.isEmpty() ? void(qunsetenv("XDG_DATA_HOME")) : void(qputenv("XDG_DATA_HOME", data)); });
+            QTRY_VERIFY((gone = item(content, "addonRemove")) != nullptr);
+            click(gone, Qt::LeftButton);
+            QCOMPARE(addons.all().size(), had + 1);    // asked first
+            QTRY_VERIFY((gone = item(content, "addonRemove")) != nullptr);
+            click(gone, Qt::LeftButton);
+            QTRY_COMPARE(addons.all().size(), had);
+            QCOMPARE(settings->property("tab").toInt(), 4);
+
+            // A narrow window: the menu first, then a page, and back.
+            QMetaObject::invokeMethod(settings, "close");
+            QTRY_VERIFY(!settings->property("visible").toBool());
+            sized->resize(400, 700);
+            QTRY_VERIFY(settings->property("narrow").toBool());
+            QMetaObject::invokeMethod(settings, "open");
+            QTRY_VERIFY(settings->property("opened").toBool() && settings->property("inMenu").toBool());
+            grab("settings-narrow.png");
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Return);
+            QVERIFY(!settings->property("inMenu").toBool());
+            grab("settings-narrow-page.png");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QVERIFY(settings->property("inMenu").toBool() && settings->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!settings->property("visible").toBool());
+            sized->resize(before);
+        }
     }
 };
 

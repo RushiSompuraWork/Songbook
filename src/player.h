@@ -22,6 +22,8 @@ class QMediaPlayer;
 // The queue is the order songs will play in. Shuffle reorders what comes after
 // the current song and keeps the order it came in, so turning it off goes
 // back to that.
+class StationTitles;
+
 class Player : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool active READ active NOTIFY songChanged)
@@ -43,6 +45,8 @@ class Player : public QObject {
     Q_PROPERTY(QString kind READ kind NOTIFY songChanged)
     Q_PROPERTY(QVariantMap left READ left NOTIFY songChanged)
     Q_PROPERTY(QString nowPlaying READ nowPlaying NOTIFY songChanged)
+    Q_PROPERTY(QVariantList stationSongs READ stationSongs NOTIFY songChanged)
+    Q_PROPERTY(bool stationSilent READ stationSilent NOTIFY songChanged)
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -93,6 +97,10 @@ public:
     bool live() const { return path().startsWith("radio:"); }
     // What a station says it plays now.
     QString nowPlaying() const { return live() ? m_streamTitle : QString(); }
+    // What the station has named since it was tuned in, newest first: {title, at}.
+    QVariantList stationSongs() const { return live() ? m_stationSongs : QVariantList(); }
+    void noteStationSong(const QString &title);
+    bool stationSilent() const { return live() && m_stationSilent; }
 
     // How an online song (yt:…, sc:…) becomes an address to play; it calls
     // back once, with the address or why there is none.
@@ -109,7 +117,7 @@ public:
     // previous move between them).
     Q_INVOKABLE void playQueueAt(const QStringList &paths, int index);
     // One song alone, from this far in.
-    void playAt(const QString &path, qint64 ms);
+    Q_INVOKABLE void playAt(const QString &path, qint64 ms);
     Q_INVOKABLE void togglePause();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -218,6 +226,11 @@ private:
     Resolver m_resolver;
     QHash<QString, QString> m_titles;
     QString m_streamTitle;
+    QVariantList m_stationSongs;
+    StationTitles *m_stationTitles = nullptr;
+    bool m_stationSilent = false;
+    void stationSays(const QString &title);
+    QString m_songsOf;    // the station they are of
     bool m_stopAfterCurrent = false;
     void applyVolume();
     void ramp(double to, int ms, std::function<void()> then = {});
@@ -239,4 +252,5 @@ private:
     QString m_loadedPath;          // the file whose place is being watched
     qint64 m_keptAt = 0;
     QString m_restored;            // the song whose length came with the session
+    // An episode's queue is its whole show in order, also one saved otherwise.
 };

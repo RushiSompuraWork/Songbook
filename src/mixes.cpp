@@ -51,6 +51,12 @@ void Mixes::start(const QString &path, const QString &name) {
     if (m_fetching)
         return;
     m_error.clear();
+    if (!QFileInfo(m_ytdlp).isExecutable()) {
+        m_error = tr("Online songs need yt-dlp, which isn't installed");
+        emit changed();
+        emit failed(m_error);
+        return;
+    }
     if (path.startsWith("yt:"))
         return fetchMix(path.mid(3), true, name);
     // The user's own song (or a station's): found on YouTube first, by its name.

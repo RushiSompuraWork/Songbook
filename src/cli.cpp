@@ -1,12 +1,17 @@
 #include "cli.h"
+#include "addons.h"
 
 #include "backup.h"
+#include "mcp.h"
+#include "prefs.h"
+#include "remote.h"
 
 #include "radiofile.h"
 #include "radio.h"
 #include "search.h"
 #include "store.h"
 
+#include <QRegularExpression>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
@@ -25,7 +30,14 @@ namespace Cli {
 
 namespace {
 
-const QStringList commands{"liked", "books", "imports", "now", "search", "radio", "backup", "play-pause", "next", "previous", "help", "--help", "-h"};
+const QStringList commands{"liked", "books", "imports", "now", "search", "radio", "backup", "play-pause", "next", "previous", "mcp", "addon", "help", "--help", "-h"};
+
+// Titles and station names come from files and the web: without their control
+// codes, which a terminal would obey.
+QString shown(QString text) {
+    text.removeIf([](QChar c) { return c.category() == QChar::Other_Control && c != '\t'; });
+    return text;
+}
 
 void print(QTextStream &out, bool json, const QJsonArray &rows, const std::function<QString(const QJsonObject &)> &line) {
     if (json) {
@@ -33,7 +45,7 @@ void print(QTextStream &out, bool json, const QJsonArray &rows, const std::funct
         return;
     }
     for (const QJsonValue &r : rows)
-        out << line(r.toObject()) << '\n';
+        out << shown(line(r.toObject())) << '\n';
 }
 
 int usage(QTextStream &out) {
@@ -44,6 +56,7 @@ int usage(QTextStream &out) {
            "songbook now [--json]         what is playing, or was last\n"
            "songbook search <words>       your music by words, #tag, folder:name, genre:name\n"
            "songbook play-pause | next | previous   the running Songbook\n"
+           "songbook mcp                  for an assistant (MCP); needs AI control switched on\n"
            "songbook radio list [--json]  your stations file, and what's wrong in it\n"
            "songbook radio add <url> [name]   add a station to it\n"
            "songbook radio import <file>      stations from an M3U, PLS, XSPF or radios.toml into it\n"
@@ -167,13 +180,53 @@ int radio(const QStringList &args, bool json, const QString &file, const QString
                                          {"problems", QJsonArray::fromStringList(problems)}}).toJson(QJsonDocument::Indented);
     } else {
         for (const QJsonValue &s : stations)
-            out << s["name"].toString() << "  " << s["url"].toString() << '\n';
+            out << shown(s["name"].toString() + "  " + s["url"].toString()) << '\n';
         for (const QJsonValue &s : sources)
-            out << "source: " << s["name"].toString() << "  " << s["url"].toString() << '\n';
+            out << "source: " << shown(s["name"].toString() + "  " + s["url"].toString()) << '\n';
         for (const QString &p : problems)
             err << file << ": " << p << '\n';
     }
     return problems.isEmpty() ? 0 : 1;
+}
+
+// songbook addon new <id> | check <folder> [words… | --open <id>]
+int addon(QStringList args, const QString &folder, QTextStream &out, QTextStream &err) {
+    const QString verb = args.value(0);
+    QString why;
+    if (verb == "new" && args.size() == 2) {
+        static const QRegularExpression good(QStringLiteral("^[a-z0-9][a-z0-9-]{0,39}$"));
+        if (!good.match(args.at(1)).hasMatch())
+            why = QStringLiteral("the name must be small letters, digits and hyphens");
+        else if (AddonRun::writeExample(folder + "/" + args.at(1), &why)) {
+            out << folder + "/" + args.at(1) << Qt::endl;
+            return 0;
+        }
+        err << why << Qt::endl;
+        return 1;
+    }
+    if (verb != "check" || args.size() < 2) {
+        err << "songbook addon new <id>\nsongbook addon check <folder> [words… | --open <id>]" << Qt::endl;
+        return 1;
+    }
+    AddonRun::Info info;
+    if (!AddonRun::read(QDir(args.at(1)).absolutePath(), &info, &why)) {
+        err << why << Qt::endl;
+        return 1;
+    }
+    const bool open = args.value(2) == "--open";
+    const QString arg = open ? args.value(3) : args.mid(2).join(' ');
+    const AddonRun::Result result = AddonRun::run(info, open ? "open" : arg.isEmpty() ? "home" : "search", arg);
+    if (!result.error.isEmpty()) {
+        err << result.error << Qt::endl;
+        return 1;
+    }
+    for (const QVariant &v : result.rows) {
+        const QVariantMap r = v.toMap();
+        out << (r.value("folder").toBool() ? "folder" : "audio ") << "  " << r.value("id").toString() << "  "
+            << r.value("title").toString() << "  " << r.value("detail").toString() << "  " << r.value("url").toString() << '\n';
+    }
+    out << result.rows.size() << " rows" << Qt::endl;
+    return 0;
 }
 
 int run(const QStringList &all, const QString &storePath, const QString &musicRoot, QTextStream &out, QTextStream &err,
@@ -189,6 +242,18 @@ int run(const QStringList &all, const QString &storePath, const QString &musicRo
         return control("Next", err);
     if (command == "previous")
         return control("Previous", err);
+    if (command == "mcp") {
+        const QString dataDir = qEnvironmentVariable("SONGBOOK_DATA");
+        const QString conf = dataDir.isEmpty() ? QString() : dataDir + "/songbook.conf";
+        const QString instance = Remote::instanceName(dataDir);
+        Prefs prefs(conf);
+        const QString root = prefs.value("library/root").toString();
+        return Mcp::run({storePath, root.isEmpty() ? musicRoot : root, 
+                         [conf] { return Prefs(conf).value("addons/ai", false).toString() == "true"; },
+                         [instance](const QJsonObject &request) { return Mcp::askSongbook(instance, request); }});
+    }
+    if (command == "addon")
+        return addon(args.mid(1), QFileInfo(storePath).absolutePath() + "/addons", out, err);
     if (command == "radio")
         return radio(args, json, stationsFile, storePath, out, err);
 
@@ -265,7 +330,7 @@ int run(const QStringList &all, const QString &storePath, const QString &musicRo
         if (json)
             out << QJsonDocument(now).toJson(QJsonDocument::Indented);
         else
-            out << (now.isEmpty() ? QString("Nothing is playing") : now["title"].toString()) << '\n';
+            out << (now.isEmpty() ? QString("Nothing is playing") : shown(now["title"].toString())) << '\n';
         return 0;
     }
     if (command == "search") {

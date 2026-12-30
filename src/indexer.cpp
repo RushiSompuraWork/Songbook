@@ -3,6 +3,7 @@
 #include "library.h"
 #include "store.h"
 
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDirIterator>
@@ -173,6 +174,13 @@ void Indexer::start(const QString &root) {
         // Written in batches: one transaction per file would make a first
         // scan of a large library wait on the disk for every song.
         session.db().transaction();
+        QElapsedTimer held;
+        held.start();
+        const auto letOthersWrite = [&] {
+            session.db().commit();
+            session.db().transaction();
+            held.restart();
+        };
         for (int i = 0; i < files.size(); ++i) {
             if (promise.isCanceled())
                 break;
@@ -185,6 +193,9 @@ void Indexer::start(const QString &root) {
             const bool same = known && q.value(0).toLongLong() == info.lastModified().toMSecsSinceEpoch()
                 && q.value(1).toLongLong() == info.size();
             q.finish();
+            // Reading a big file takes seconds: nothing is held across it.
+            if (!same && (info.size() > 8 * 1024 * 1024 || held.elapsed() > 250))
+                letOthersWrite();
             if (same) {
                 ++counts.unchanged;
             } else if (indexFile(session.db(), files[i]).isEmpty()) {
@@ -192,10 +203,8 @@ void Indexer::start(const QString &root) {
             } else {
                 ++(known ? counts.updated : counts.added);
             }
-            if (i % 50 == 49) {
-                session.db().commit();
-                session.db().transaction();
-            }
+            if (held.elapsed() > 250)
+                letOthersWrite();
             promise.setProgressValue(i + 1);
         }
         session.db().commit();

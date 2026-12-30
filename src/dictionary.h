@@ -9,8 +9,8 @@ class QNetworkAccessManager;
 
 // What a word means, for the reader: asked of an online dictionary (the free
 // one Songbook v1 used, English), one word at a time. A word looked up is
-// kept, so the same word isn't asked for twice; there is no dictionary of
-// its own on the computer (that may come later).
+// kept, so the same word isn't asked for twice; offline, a WordNet the user
+// downloads, or the system's sdcv dictionaries.
 class Dictionary : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString word READ word NOTIFY changed)
@@ -26,6 +26,12 @@ class Dictionary : public QObject {
     // the word never leaves the computer).
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY enabledChanged)
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY enabledChanged)
+    // The offline dictionary (WordNet), downloaded only when asked for.
+    Q_PROPERTY(bool offlineInstalled READ offlineInstalled NOTIFY offlineChanged)
+    // Percent while it downloads, else -1.
+    Q_PROPERTY(int downloading READ downloading NOTIFY offlineChanged)
+    Q_PROPERTY(QString downloadError READ downloadError NOTIFY offlineChanged)
+    Q_PROPERTY(int downloadMb READ downloadMb CONSTANT)
 
 public:
     // `cacheFile`: where looked-up words are kept; `api`: the dictionary's
@@ -49,6 +55,14 @@ public:
     // Where other languages are asked, and the offline program (for tests).
     void setOthers(const QString &wiki, const QString &offline) { m_wiki = wiki; m_offline = offline; }
     void setEnabled(bool on);
+    bool offlineInstalled() const;
+    int downloading() const { return m_percent; }
+    QString downloadError() const { return m_downloadError; }
+    int downloadMb() const { return qRound(m_bytes / 1e6); }
+    Q_INVOKABLE void downloadOffline();
+    Q_INVOKABLE void removeOffline();
+    // Where its archive is fetched from (a test gives its own).
+    void setOfflinePiece(const QString &url, const QByteArray &sha256, qint64 bytes) { m_url = url; m_sha256 = sha256; m_bytes = bytes; }
 
     Q_INVOKABLE void lookUp(const QString &word);
     // A word as it is looked for: no quotes or stops around it, small letters.
@@ -62,6 +76,7 @@ public:
 signals:
     void changed();
     void enabledChanged();
+    void offlineChanged();
 
 private:
     void show(const QString &word, const QVariantMap &entry);
@@ -76,5 +91,11 @@ private:
     QString m_word, m_error, m_phonetic;
     QVariantList m_meanings;
     bool m_loading = false, m_enabled = true;
+    QString m_dir, m_downloadError;    // the offline dictionary's folder
+    QString m_url = "https://github.com/globalwordnet/english-wordnet/releases/download/2025-edition/english-wordnet-2025.zip";
+    QByteArray m_sha256 = "73355e48f8117a24ca9ebc23ed75b35434e6cd21cc9dd3984e80aff5a5f63636";
+    qint64 m_bytes = 9618697;
+    int m_percent = -1;
+    void unpack(const QByteArray &archive);
     int m_generation = 0;
 };

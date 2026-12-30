@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import "ui" as Ui
 
 // The book reader, laid out as songbook-shell's: only the text at rest, in a
 // calm column; Tab shows a strip of icons above and a bar below; panels open
@@ -17,6 +18,7 @@ Rectangle {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     Tones { id: pal }
+    readonly property alias colours: pal
     FontLoader { id: iconFont; source: "qrc:/fonts/songbook-icons.ttf" }
     readonly property string glyphs: iconFont.status === FontLoader.Ready ? iconFont.font.family : "monospace"
 
@@ -478,8 +480,8 @@ Rectangle {
             property string tip: ""
             property bool on: false
             signal hit()
-            // Ten of them: narrower in a small window, so none lands on another.
-            width: Math.min(36, Math.floor((strip.width - 20 - 9 * 3) / 10))
+            // Nine and Close: narrower in a small window, so none lands on another.
+            width: Math.min(36, Math.floor((strip.width - 20 - 9 * 3 - closer.width) / 9))
             height: 36
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -513,6 +515,7 @@ Rectangle {
 
         Row {
             id: tools
+            objectName: "readerTools"
             anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 10 }
             spacing: 3
             RIc {
@@ -549,11 +552,16 @@ Rectangle {
             color: pal.dim
             font.pixelSize: 11
         }
-        RIc {
+        Ui.Button {
+            id: closer
+            objectName: "readerClose"
             anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 10 }
-            glyph: 0xf00d
-            tip: qsTr("Close")
-            onHit: reader.close()
+            height: 28
+            framed: true
+            corner: Math.min(5, theme.radius)
+            pal: reader.colours
+            text: qsTr("Close")
+            onClicked: reader.close()
         }
     }
 
@@ -749,23 +757,20 @@ Rectangle {
     }
 
     // ── panels: a box over a near-solid veil, as in songbook-shell ──
-    component Panel: Popup {
+    component Panel: Ui.Panel {
         id: panel
         property string title: ""
         property string summary: ""
         property int boxWidth: 560
         property int boxHeight: 640
         default property alias body: inside.data
-        anchors.centerIn: Overlay.overlay
         width: Math.min(boxWidth, reader.width - 80)
         height: Math.min(boxHeight, reader.height - 100)
-        modal: true
-        focus: true
+        pal: reader.colours
+        corner: Math.min(8, theme.radius)
         padding: 0
         enter: Transition {}
         exit: Transition {}
-        Overlay.modal: Rectangle { color: Qt.rgba(pal.bg.r, pal.bg.g, pal.bg.b, 0.97) }
-        background: Rectangle { color: pal.bg1; radius: Math.min(8, theme.radius); border.color: pal.line }
         onClosed: reader.forceActiveFocus()
         contentItem: Item {
             Text {
@@ -792,37 +797,11 @@ Rectangle {
             }
         }
     }
-    component PanelField: Rectangle {
-        id: panelField
-        property alias input: panelInput
-        property string placeholder: ""
-        // ↓ in the field: on to what lies below it.
-        signal down()
-        height: 30
-        radius: Math.min(6, theme.radius)
-        color: "transparent"
-        border.color: panelInput.activeFocus ? pal.accent : pal.line
-        TextInput {
-            id: panelInput
-            anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-            verticalAlignment: TextInput.AlignVCenter
-            horizontalAlignment: TextInput.AlignLeft
-            clip: true
-            color: pal.ink
-            selectionColor: pal.accent
-            selectedTextColor: theme.accentForeground
-            font.pixelSize: 13
-            Keys.onDownPressed: panelField.down()
-            Text {
-                textFormat: Text.PlainText
-                anchors.fill: parent
-                verticalAlignment: Text.AlignVCenter
-                visible: parent.text === ""
-                text: panelField.placeholder
-                color: pal.dim
-                font: parent.font
-            }
-        }
+    component PanelField: Ui.Field {
+        pal: reader.colours
+        corner: Math.min(6, theme.radius)
+        selectedInk: theme.accentForeground
+        takesDown: true
     }
     // A row in a panel's list, lit when chosen or under the pointer.
     component PanelRow: Rectangle {
@@ -922,9 +901,22 @@ Rectangle {
         boxHeight: 700
         summary: voices.error !== "" ? qsTr("couldn't read the voice list")
                  : voices.loading ? qsTr("reading the voice list…")
-                 : qsTr("Piper · %1 %2 voices").arg(voiceList.count - readAloud.voices.length - (readAloud.hasAudiobook ? 1 : 0)).arg(voiceFilter.input.text)
+                 : qsTr("Piper · %1 %2 voices").arg(voiceList.count - readAloud.voices.length - (readAloud.hasAudiobook ? 1 : 0) - packRows.length).arg(voiceFilter.input.text)
         property bool filtering: false
         // The user's voices, with what the catalogue knows of them; then the rest.
+        // Kokoro's packs: shown for English (all they speak) or their own name.
+        readonly property var packRows: {
+            const wanted = voiceFilter.input.text.trim().toLowerCase()
+            const packs = "kokoro english american british".indexOf(wanted) < 0 ? [] : voices.packs.map(p => ({
+                id: "", key: p.key, pack: p.key.slice(7), installed: p.installed, removable: p.installed, compatible: true,
+                name: p.small ? qsTr("Kokoro small") : "Kokoro",
+                info: (p.small ? qsTr("slower") : qsTr("11 voices")) + " · " + p.sizeMb + " MB" }))
+            // With neither downloaded, its voices are listed to be heard.
+            if (packs.length === 0 || voices.packs.some(p => p.installed))
+                return packs
+            return packs.concat(voices.packs[0].speakers.map(s => ({
+                id: "", key: "", speaker: s.speaker, name: s.name, info: s.info, installed: false, removable: false, compatible: true })))
+        }
         readonly property var rows: {
             const catalogue = voices.catalogue
             const known = {}
@@ -943,9 +935,10 @@ Rectangle {
                 const c = known[v.name]
                 mine[v.name] = true
                 out.push({ id: v.id, key: c ? c.key : "", name: c ? c.name : v.name,
-                           info: c ? c.language + " · " + c.quality : v.engine,
+                           info: c ? c.language + " · " + c.quality : v.info || v.engine,
                            installed: true, removable: !!(c && c.installed), compatible: true })
             }
+            out.push(...packRows)
             for (const c of catalogue) {
                 if (mine[c.key])
                     continue
@@ -957,13 +950,22 @@ Rectangle {
         }
         function hear(row) {
             if (row.audiobook) return
-            if (row.id !== "") readAloud.preview(row.id)
+            if (row.speaker) voices.sample("kokoro:" + row.speaker)
+            else if (row.pack) {
+                if (row.installed) readAloud.preview("kokoro:" + row.pack + ":af_bella")
+                else voices.sample("kokoro:af_bella")
+            }
+            else if (row.id !== "") readAloud.preview(row.id)
             else voices.sample(row.key)
         }
         function use(row) {
             if (row.audiobook) {
                 readAloud.audiobook = true
                 reader.notify(readAloud.chapterHasAudio ? qsTr("The audiobook reads") : qsTr("The audiobook reads the chapters it has"))
+                return
+            }
+            if (row.speaker) {
+                reader.notify(qsTr("Download Kokoro to read with it"))
                 return
             }
             if (!row.compatible) {
@@ -974,7 +976,8 @@ Rectangle {
                 if (voices.downloading[row.key] === undefined) voices.download(row.key)
                 return
             }
-            let id = row.id
+            let id = row.pack ? "kokoro:" + row.pack + ":af_bella" : row.id
+            if (row.pack) readAloud.refreshVoices()
             if (id === "") {
                 readAloud.refreshVoices()
                 const found = readAloud.voices.find(x => x.name === row.key)
@@ -988,6 +991,10 @@ Rectangle {
         }
         function remove(row) {
             if (!row.removable || row.id === readAloud.voice) return
+            if (row.pack && readAloud.voice.startsWith("kokoro:" + row.pack + ":")) {
+                reader.notify(qsTr("Choose another voice first"))
+                return
+            }
             if (voices.remove(row.key)) {
                 readAloud.refreshVoices()
                 reader.notify(qsTr("Voice deleted"))
@@ -1067,7 +1074,7 @@ Rectangle {
                 Text {
                     textFormat: Text.PlainText
                     id: hearGlyph
-                    anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 12 }
+                    anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: voiceRow.modelData.speaker ? 24 : 12 }
                     text: voiceRow.modelData.audiobook ? String.fromCharCode(0xf025) : "▶"
                     font.family: voiceRow.modelData.audiobook ? reader.glyphs : ""
                     font.pixelSize: voiceRow.modelData.audiobook ? 14 : 12
@@ -1075,13 +1082,13 @@ Rectangle {
                     MouseArea { id: hearArea; anchors.fill: parent; anchors.margins: -9; hoverEnabled: true; onClicked: voicePicker.hear(voiceRow.modelData) }
                 }
                 Column {
-                    anchors { left: parent.left; leftMargin: 40; right: deleteText.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                    anchors { left: parent.left; leftMargin: voiceRow.modelData.speaker ? 52 : 40; right: deleteText.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     Text {
                         textFormat: Text.PlainText
                         width: parent.width
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignLeft
-                        text: voiceRow.modelData.name + (voiceRow.inUse ? "   ·   " + qsTr("in use") : "")
+                        text: voiceRow.modelData.name
                         color: voiceRow.inUse ? pal.accent : voiceRow.modelData.compatible ? pal.ink : pal.dim
                         font.pixelSize: 14
                         font.weight: Font.Medium
@@ -1091,7 +1098,7 @@ Rectangle {
                         width: parent.width
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignLeft
-                        text: voiceRow.modelData.info + (voiceRow.modelData.compatible ? "" : "  ·  " + qsTr("needs a newer Piper"))
+                        text: (voiceRow.inUse ? qsTr("in use") + "  ·  " : "") + voiceRow.modelData.info + (voiceRow.modelData.compatible ? "" : "  ·  " + qsTr("needs a newer Piper"))
                         color: pal.dim
                         font.pixelSize: 11
                     }
@@ -1111,7 +1118,7 @@ Rectangle {
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 16 }
                     text: voiceRow.percent !== undefined ? voiceRow.percent + "%"
                           : voiceRow.inUse ? "✓"
-                          : !voiceRow.modelData.compatible ? ""
+                          : !voiceRow.modelData.compatible || voiceRow.modelData.speaker ? ""
                           : voiceRow.modelData.installed ? qsTr("Use") : qsTr("Download")
                     font.pixelSize: 12
                     color: voiceRow.inUse ? pal.accent
@@ -1132,7 +1139,7 @@ Rectangle {
                 objectName: "fillIn"
                 visible: readAloud.hasAudiobook
                 width: parent.width
-                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
                 text: qsTr("Not in the audiobook") + "   " + (readAloud.fillIn ? qsTr("the voice reads it") : qsTr("reading stops"))
                       + "   (f)"
                 color: fillInArea.containsMouse ? pal.accent : pal.soft
@@ -1142,35 +1149,20 @@ Rectangle {
             Row {
                 spacing: 14
                 Text { textFormat: Text.PlainText; text: qsTr("Speed"); width: 44; color: pal.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    textFormat: Text.PlainText
-                    text: "−"
-                    color: slowerArea.containsMouse ? pal.accent : pal.soft
-                    font.pixelSize: 17
-                    MouseArea { id: slowerArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; onClicked: readAloud.faster(-1) }
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    objectName: "speed"
-                    text: readAloud.speed.toFixed(1) + "×"
-                    width: 46
-                    horizontalAlignment: Text.AlignHCenter
-                    color: pal.ink
-                    font.pixelSize: 13
+                Ui.Stepper {
                     anchors.verticalCenter: parent.verticalCenter
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    text: "+"
-                    color: fasterArea.containsMouse ? pal.accent : pal.soft
-                    font.pixelSize: 17
-                    MouseArea { id: fasterArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; onClicked: readAloud.faster(1) }
+                    pal: reader.colours
+                    corner: Math.min(5, theme.radius)
+                    inputName: "speed"
+                    value: readAloud.speed.toFixed(1) + "×"
+                    onLess: readAloud.faster(-1)
+                    onMore: readAloud.faster(1)
                 }
             }
             Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
                 text: qsTr("Enter: use / download   ·   p: preview   ·   /: other languages   ·   [ ]: speed   ·   Esc: close")
                 color: pal.dim
                 font.pixelSize: 11
@@ -1178,7 +1170,7 @@ Rectangle {
         }
         Connections {
             target: voices
-            function onDownloaded(key) { reader.notify(qsTr("%1 is ready, and reads now").arg(key)) }
+            function onDownloaded(key) { reader.notify(qsTr("%1 is ready, and reads now").arg(key.startsWith("kokoro-") ? "Kokoro" : key)) }
             function onFailed(key, why) { reader.notify(qsTr("Couldn't get %1: %2").arg(key).arg(why)) }
         }
     }
@@ -1207,28 +1199,19 @@ Rectangle {
             property string label: ""
             property string value: ""
             width: parent.width
-            height: 30
+            height: 36
             radius: Math.min(5, theme.radius)
             color: display.row === which ? pal.bg2 : "transparent"
-            Row {
-                anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                spacing: 16
-                Text { textFormat: Text.PlainText; text: drow.label; width: 96; color: pal.dim; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    textFormat: Text.PlainText
-                    text: "−"
-                    color: lessArea.containsMouse ? pal.accent : pal.soft
-                    font.pixelSize: 18
-                    MouseArea { id: lessArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; onClicked: { display.row = drow.which; display.change(drow.which, -1) } }
-                }
-                Text { textFormat: Text.PlainText; text: drow.value; width: 62; horizontalAlignment: Text.AlignHCenter; color: pal.ink; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    textFormat: Text.PlainText
-                    text: "+"
-                    color: moreArea.containsMouse ? pal.accent : pal.soft
-                    font.pixelSize: 18
-                    MouseArea { id: moreArea; anchors.fill: parent; anchors.margins: -8; hoverEnabled: true; onClicked: { display.row = drow.which; display.change(drow.which, 1) } }
-                }
+            Text { textFormat: Text.PlainText; anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                   text: drow.label; color: pal.dim; font.pixelSize: 13 }
+            Ui.Stepper {
+                anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                pal: reader.colours
+                corner: Math.min(5, theme.radius)
+                valueWidth: 76
+                value: drow.value
+                onLess: { display.row = drow.which; display.change(drow.which, -1) }
+                onMore: { display.row = drow.which; display.change(drow.which, 1) }
             }
         }
         Column {
@@ -1447,6 +1430,11 @@ Rectangle {
             }
         }
         onOpened: if (wordField.input.text === "") wordField.input.forceActiveFocus()
+        // The offline dictionary: downloaded only from here, deleted here.
+        function offlineAct() {
+            if (dictionary.offlineInstalled) dictionary.removeOffline()
+            else dictionary.downloadOffline()
+        }
         PanelField {
             id: wordField
             anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 4; rightMargin: 4 }
@@ -1459,7 +1447,7 @@ Rectangle {
         }
         Flickable {
             id: meaningView
-            anchors { top: wordField.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 12; rightMargin: 12 }
+            anchors { top: wordField.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: offlineFoot.top; bottomMargin: 8; leftMargin: 12; rightMargin: 12 }
             clip: true
             contentHeight: meaningColumn.height
             boundsBehavior: Flickable.StopAtBounds
@@ -1467,6 +1455,7 @@ Rectangle {
                 if (event.key === Qt.Key_Down || event.key === Qt.Key_J) contentY = Math.min(Math.max(0, contentHeight - height), contentY + 40)
                 else if (event.key === Qt.Key_Up || event.key === Qt.Key_K) contentY = Math.max(0, contentY - 40)
                 else if (event.key === Qt.Key_W || event.key === Qt.Key_Slash) { wordField.input.selectAll(); wordField.input.forceActiveFocus() }
+                else if (event.key === Qt.Key_D && !dictionary.offlineInstalled) dictionary.downloadOffline()
                 else return
                 event.accepted = true
             }
@@ -1516,9 +1505,52 @@ Rectangle {
                     visible: !dictionary.loading && dictionary.meanings.length === 0
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: dictionary.error !== "" ? dictionary.error : qsTr("Right-click a word in the book, or type one above. The word is looked up online.")
+                    text: dictionary.error !== "" ? dictionary.error : (dictionary.source === "offline" ? qsTr("Right-click a word in the book, or type one above. The word stays on this computer.")
+                                                                 : qsTr("Right-click a word in the book, or type one above. The word is looked up online."))
                     color: dictionary.error !== "" ? pal.dead : pal.dim
                     font.pixelSize: 12
+                }
+            }
+        }
+        Column {
+            id: offlineFoot
+            objectName: "offlineFoot"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 12; rightMargin: 12 }
+            spacing: 6
+            Rectangle { width: parent.width; height: 1; color: pal.line }
+            Item {
+                width: parent.width
+                height: 30
+                Column {
+                    anchors { left: parent.left; right: offlineText.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                    Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: qsTr("Offline dictionary (English)")
+                        color: pal.ink
+                        font.pixelSize: 12
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: dictionary.downloadError !== "" ? dictionary.downloadError
+                              : dictionary.offlineInstalled ? "Open English WordNet · CC BY 4.0"
+                              : qsTr("%1 MB").arg(dictionary.downloadMb) + " · WordNet, CC BY 4.0"
+                        color: dictionary.downloadError !== "" ? pal.dead : pal.dim
+                        font.pixelSize: 10
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    id: offlineText
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    text: dictionary.downloading >= 0 ? dictionary.downloading + "%"
+                          : dictionary.offlineInstalled ? qsTr("Delete") : qsTr("Download")
+                    color: offlineArea.containsMouse ? pal.accent : dictionary.offlineInstalled ? pal.dim : pal.aqua
+                    font.pixelSize: 12
+                    MouseArea { id: offlineArea; anchors.fill: parent; anchors.margins: -9; hoverEnabled: true; enabled: dictionary.downloading < 0; onClicked: meaning.offlineAct() }
                 }
             }
         }

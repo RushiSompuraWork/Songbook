@@ -38,7 +38,7 @@ Zip openZip(const QString &path, QString *error) {
     for (zip_int64_t i = 0; i < n && i <= mostEntries; ++i) {
         zip_stat_t st;
         if (zip_stat_index(zip.get(), zip_uint64_t(i), 0, &st) == 0 && (st.valid & ZIP_STAT_SIZE))
-            total += qint64(st.size);
+            total += qint64(std::min(st.size, zip_uint64_t(mostTotal) + 1));
     }
     if (n > mostEntries || total > mostTotal) {
         *error = QObject::tr("That EPUB is too large to open safely");
@@ -75,7 +75,7 @@ QByteArray readPart(zip_t *zip, const QString &name, QString *error) {
         return {};
     }
     zip_stat_t st;
-    if (zip_stat_index(zip, zip_uint64_t(index), 0, &st) != 0 || !(st.valid & ZIP_STAT_SIZE) || qint64(st.size) > mostDocument) {
+    if (zip_stat_index(zip, zip_uint64_t(index), 0, &st) != 0 || !(st.valid & ZIP_STAT_SIZE) || st.size > zip_uint64_t(mostDocument)) {
         *error = QObject::tr("A part of that EPUB is too large");
         return {};
     }

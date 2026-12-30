@@ -10,6 +10,7 @@
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QProcess>
@@ -24,9 +25,12 @@
 #include <LayerShellQt/Window>
 #endif
 
+#include "addons.h"
 #include "dictionary.h"
 #include "downloads.h"
 #include "genres.h"
+#include "guide.h"
+#include "guardproxy.h"
 #include "audiobooks.h"
 #include "autotags.h"
 #include "books.h"
@@ -46,6 +50,7 @@
 #include "sound.h"
 #include "mixes.h"
 #include "mpris.h"
+#include "remote.h"
 #include "online.h"
 #include "likes.h"
 #include "lists.h"
@@ -109,8 +114,7 @@ int main(int argc, char *argv[]) {
 
     // One Songbook at a time (per data folder): opened again, it shows the
     // card already running, which may be hidden (Esc) while it plays on.
-    const QString instance = QString("songbook-%1%2").arg(QString::fromLocal8Bit(qgetenv("USER")),
-        dataDir.isEmpty() ? QString() : '-' + QString(QCryptographicHash::hash(dataDir.toUtf8(), QCryptographicHash::Sha1).toHex().left(10)));
+    const QString instance = Remote::instanceName(dataDir);
     {
         QLocalSocket running;
         running.connectToServer(instance);
@@ -145,6 +149,12 @@ int main(int argc, char *argv[]) {
     // The user's own choice of music folder; one not there (a drive away) is passed over.
     const QString chosen = settings.value("library/root").toString();
     Library library(!given.isEmpty() ? given : QFileInfo(chosen).isDir() ? chosen : QString(), stored ? &store : nullptr);
+    // What the player fetches goes through a check of every address it is sent to.
+    GuardProxy guard;
+    // With a proxy of the user's own it stands aside, and Settings says so.
+    const bool guarded = guard.install();
+    if (!guarded)
+        qWarning("Songbook: a proxy is set, so addresses a station or link leads to are not checked");
     const QString program = QCoreApplication::applicationFilePath();
     QObject::connect(&library, &Library::rootChosen, &app, [&](const QString &folder) {
         settings.setValue("library/root", folder);
@@ -153,7 +163,7 @@ int main(int argc, char *argv[]) {
         settings.sync();
         // The new Songbook must not find this one still listening.
         instances.close();
-        QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&program] { QProcess::startDetached(program, {}); });
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&program, &guard] { guard.outside([&program] { QProcess::startDetached(program, {}); }); });
         QCoreApplication::quit();
     });
     Player player;
@@ -176,6 +186,7 @@ int main(int argc, char *argv[]) {
     // YouTube and SoundCloud through yt-dlp; downloads go to the cache
     // (~/.cache/songbook), which a trial run keeps in its own folder too.
     StreamServer streams;
+    guard.letThrough(streams.port());
     Online online(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : dataDir + "/cache",
                   &streams, stored ? &store : nullptr);
     // Radio stations from RadioBrowser and the user's own stream addresses.
@@ -185,6 +196,7 @@ int main(int argc, char *argv[]) {
     StationCheck stationCheck(QFileInfo(stored ? store.path() : dataDir + "/songbook.sqlite3").absolutePath() + "/stations.json");
     radio.setChecker(&stationCheck);
     // The user's stations file, and the user's cliamp stations read beside it.
+    radio.sleep();    // nothing is asked before the radio is used
     radio.configure(Radio::defaultStationsFile(dataDir),
                     QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/cliamp");
     const Player::Resolver resolve = [&online, &radio](const QString &key, std::function<void(const QUrl &, const QString &)> done) {
@@ -194,6 +206,8 @@ int main(int argc, char *argv[]) {
             return online.live(radio.streamOf(key), std::move(done));
         if (Radio::isStation(key) || Radio::isWebSong(key))
             return radio.resolve(key, std::move(done));
+        if (key.startsWith("ext:"))    // an add-on's sound: its address as it is
+            return done(QUrl(key.mid(4)), QString());
         online.prepare(key, std::move(done));
     };
     player.setResolver(resolve);
@@ -303,7 +317,9 @@ int main(int argc, char *argv[]) {
         const auto placeKey = [](const QString &path) {
             return "places/" + QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex());
         };
-        player.setPlaces([&prefs, placeKey](const QString &path) { return prefs.value(placeKey(path), 0).toLongLong(); },
+        player.setPlaces([&prefs, placeKey](const QString &path) {
+                             return prefs.value(placeKey(path), 0).toLongLong();
+                         },
                          [&prefs, placeKey](const QString &path, qint64 ms) {
                              if (ms > 0)
                                  prefs.setValue(placeKey(path), ms);
@@ -334,6 +350,8 @@ int main(int argc, char *argv[]) {
         // its name first.
         const QString storePath = store.path();
         QObject::connect(&player, &Player::started, &app, [storePath, &online, &radio](const QString &path) {
+            if (path.startsWith("pod:") || path.startsWith("ext:"))
+                return;    // episodes keep their own places; add-ons aren't counted
             // An online song is its own name; its title is kept first.
             if (Online::isRemote(path)) {
                 online.remember(path);
@@ -359,6 +377,7 @@ int main(int argc, char *argv[]) {
     ReadAloud readAloud({dataDir.isEmpty() ? dataHome + "/songbook/voices" : dataDir + "/voices",
                          dataHome + "/rushi.songbook-v2/voices"},
                         prefs.value("voice/model", prefs.value("voice/pythonModel")).toString());
+    readAloud.useSystemPiper();
     readAloud.setSpeed(prefs.value("voice/speed", 1.0).toDouble());
     player.setBookRate(readAloud.speed());
     QObject::connect(&readAloud, &ReadAloud::speedChanged, &player, [&readAloud, &player] { player.setBookRate(readAloud.speed()); });
@@ -554,10 +573,17 @@ int main(int argc, char *argv[]) {
     if (!qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT"))
         QTimer::singleShot(20000, &comfort, &Comfort::measureLibrary);
     engine.rootContext()->setContextProperty("comfort", &comfort);
+    engine.rootContext()->setContextProperty("guideTopics", guide::topics());
     engine.rootContext()->setContextProperty("recorder", &recorder);
     engine.rootContext()->setContextProperty("handoff", &handoff);
     engine.rootContext()->setContextProperty("voices", &voices);
     engine.rootContext()->setContextProperty("radio", &radio);
+    Addons addons(QFileInfo(stored ? store.path() : dataDir + "/songbook.sqlite3").absolutePath() + "/addons", &prefs);
+    QObject::connect(&addons, &Addons::wanted, &player, [&player](const QStringList &paths, int index, const QVariantMap &titles) {
+        player.setTitles(titles);
+        player.playQueueAt(paths, index);
+    });
+    engine.rootContext()->setContextProperty("addons", &addons);
     // The user's pinned countries are kept with the user's other choices.
     radio.setPins(prefs.value("radio/pins").toStringList());
     QObject::connect(&radio, &Radio::pinsChanged, &prefs, [&prefs, &radio] { prefs.setValue("radio/pins", radio.pins()); });
@@ -574,10 +600,16 @@ int main(int argc, char *argv[]) {
 #endif
     const auto docked = [&prefs, canDock] { return canDock && prefs.value("window/openAs", "card").toString() == "panel"; };
     engine.rootContext()->setContextProperty("placedByShell", docked());
+    engine.rootContext()->setContextProperty("unguarded", !guarded);
     engine.rootContext()->setContextProperty("storeError", storeError);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    // The side panel's width: 360 at the narrowest, and room left beside it.
+    const auto panelWidth = [&prefs](const QWindow *window) {
+        const int room = window->screen() ? window->screen()->geometry().width() - 200 : 900;
+        return qBound(360, prefs.value("panel/width", 360).toInt(), qMax(360, qMin(900, room)));
+    };
     // The window now: a new one is made when card and side panel are swapped.
     const auto current = [&engine] {
         return engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(engine.rootObjects().constLast());
@@ -599,7 +631,10 @@ int main(int argc, char *argv[]) {
             anchors |= Shell::AnchorBottom;
             anchors |= prefs.value("window/side", "right").toString() == "left" ? Shell::AnchorLeft : Shell::AnchorRight;
             shell->setAnchors(anchors);
-            shell->setExclusiveZone(window->width());
+            const int wide = panelWidth(window);
+            window->resize(wide, window->height());
+            shell->setDesiredSize(QSize(wide, 0));
+            shell->setExclusiveZone(wide);
             window->show();
             return;
         }
@@ -615,6 +650,18 @@ int main(int argc, char *argv[]) {
     });
     // Card or side panel, left or right: done at once, the music playing on.
     QObject::connect(&prefs, &Prefs::changed, &app, [&](const QString &key) {
+#ifdef SONGBOOK_LAYER_SHELL
+        // A new width is taken at once, the panel staying where it is.
+        if (key == "panel/width" && docked() && current()) {
+            QQuickWindow *window = current();
+            const int wide = panelWidth(window);
+            auto *shell = LayerShellQt::Window::get(window);
+            shell->setDesiredSize(QSize(wide, 0));
+            shell->setExclusiveZone(wide);
+            window->resize(wide, window->height());
+            window->requestUpdate();
+        }
+#endif
         if (!key.startsWith("window/"))
             return;
         if (key == "window/side")    // the card goes to the side asked for
@@ -634,11 +681,35 @@ int main(int argc, char *argv[]) {
     }, Qt::QueuedConnection);
     // A second start: the card comes back, in front; a toggle closes the one
     // on show. Hidden, it keeps everything as it was.
+    // What an assistant asks (songbook mcp), when the user has switched it on.
+    const Remote remote({&player, &sleep, library.root(),
+                         [&prefs] { return prefs.value("addons/ai", false).toString() == "true"; },
+                         [current](const QString &id) {
+                             QVariant done;
+                             if (QQuickWindow *window = current())
+                                 QMetaObject::invokeMethod(window, "playBookById", Q_RETURN_ARG(QVariant, done), Q_ARG(QVariant, id));
+                             return done.toBool();
+                         },
+                         [&readAloud] { readAloud.stop(); },
+                         [current](const QJsonObject &request) {
+                             QVariant done;
+                             if (QQuickWindow *window = current())
+                                 QMetaObject::invokeMethod(window, "aiDo", Q_RETURN_ARG(QVariant, done),
+                                     Q_ARG(QVariant, QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact))));
+                             return QJsonDocument::fromJson(done.toString().toUtf8()).object();
+                         }});
     QObject::connect(&instances, &QLocalServer::newConnection, &app, [&] {
         while (QLocalSocket *other = instances.nextPendingConnection()) {
             QObject::connect(other, &QLocalSocket::disconnected, other, &QObject::deleteLater);
             if (other->bytesAvailable() == 0)
                 other->waitForReadyRead(300);
+            if (other->peek(3) == "do ") {
+                while (!other->canReadLine() && other->bytesAvailable() < 65536 && other->waitForReadyRead(300)) {}
+                const QJsonObject request = QJsonDocument::fromJson(other->readLine(65536).mid(3)).object();
+                other->write(QJsonDocument(remote.handle(request)).toJson(QJsonDocument::Compact) + '\n');
+                other->flush();
+                continue;
+            }
             const bool toggling = other->readAll().startsWith("toggle");
             QQuickWindow *window = current();
             if (!window)

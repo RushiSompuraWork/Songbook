@@ -48,6 +48,7 @@ public:
     // holding piper/ and models/). `voice`: the model, or "system:<name>".
     ReadAloud(const QStringList &voiceDirs, const QString &voice, QObject *parent = nullptr);
     ~ReadAloud() override;
+    void useSystemPiper() { m_systemPiper = true; findVoices(); }
 
     // A paragraph's sentences, as the Python Songbook's reader split them
     // (tests/fixtures/sentence_cases.json): a saved place counts these.
@@ -120,11 +121,13 @@ private:
     void seekSlice(int index);
 
     QStringList m_voiceDirs;
+    bool m_systemPiper = false;
     QString m_voice, m_error;
     QVariantList m_voices;
     QStringList m_blocks;
     int m_block = 0, m_sentence = 0, m_generation = 0;
     bool m_reading = false, m_paused = false, m_muted = false;
+    bool m_stale = false;    // paused, and the voice changed since: say it again
     double m_speed = 1.0;
     QTemporaryDir m_temp;
     QHash<QString, QString> m_ready;    // "block:sentence" -> its sound file

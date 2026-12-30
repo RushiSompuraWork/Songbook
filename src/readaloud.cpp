@@ -1,5 +1,7 @@
 #include "readaloud.h"
+#include "kokoro.h"
 
+#include <QStandardPaths>
 #include <QAudioOutput>
 #include <QDir>
 #include <QFileInfo>
@@ -8,6 +10,7 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
+#include <QThread>
 #include <QTextToSpeech>
 #include <QUrl>
 
@@ -77,7 +80,8 @@ QString ReadAloud::piperBinary() const {
     for (const QString &dir : m_voiceDirs)
         if (QFileInfo(dir + '/' + name).isExecutable())
             return dir + '/' + name;
-    return QString();
+    // Or one the system has installed. ("piper" alone is another program, for mice.)
+    return m_systemPiper ? QStandardPaths::findExecutable("piper-tts") : QString();
 }
 
 void ReadAloud::findVoices() {
@@ -94,6 +98,20 @@ void ReadAloud::findVoices() {
             }
         }
     }
+    // Kokoro's, a set for each pack downloaded.
+    for (const QString &dir : m_voiceDirs) {
+        if (!QFileInfo(Kokoro::engineProgram(dir)).isExecutable())
+            continue;
+        const auto packs = QDir(dir + "/kokoro").entryList({"full", "small"}, QDir::Dirs, QDir::Name);
+        for (const QString &pack : packs) {
+            for (const auto &[speaker, accent] : Kokoro::speakers()) {
+                const QString small = pack == "small" ? " · " + tr("small") : QString();
+                m_voices.append(QVariantMap{{"id", "kokoro:" + pack + ':' + speaker}, {"name", Kokoro::nameOf(speaker) + small},
+                                            {"engine", "Kokoro"}, {"info", accent + " · Kokoro"}});
+            }
+        }
+        break;
+    }
     // The system's own voices, where it has a speech engine.
     if (!QTextToSpeech::availableEngines().isEmpty()) {
         if (!m_speech)
@@ -105,6 +123,10 @@ void ReadAloud::findVoices() {
 }
 
 void ReadAloud::useVoice(const QString &voice) {
+    // Chosen while a sample plays: the sample ends first, or its end would
+    // put the old voice back.
+    if (!m_previewing.isNull())
+        stop();
     QString chosen;
     for (const QVariant &v : m_voices)
         if (v.toMap().value("id") == voice)
@@ -118,9 +140,15 @@ void ReadAloud::useVoice(const QString &voice) {
             if ("system:" + v.name() == m_voice)
                 m_speech->setVoice(v);
     }
-    m_ready.clear();    // what was made was in the other voice
+    // What was made, or is being made, was in the other voice.
+    if (!same && !m_listening) {
+        stopSpeech();
+        if (m_player)
+            m_player->setSource(QUrl());
+        m_stale = m_reading && m_paused;
+    }
     emit voicesChanged();
-    if (!same && m_reading && !m_listening)
+    if (!same && m_reading && !m_paused && !m_listening)
         speakCurrent();
 }
 
@@ -147,6 +175,8 @@ void ReadAloud::faster(int tenths) {
 }
 
 void ReadAloud::refreshVoices() {
+    if (!m_previewing.isNull())
+        stop();    // the chosen voice, not the sample's
     const QString was = m_voice;
     findVoices();
     useVoice(was);
@@ -238,6 +268,7 @@ void ReadAloud::start(const QStringList &blocks, int block, int sentence) {
 }
 
 void ReadAloud::speakCurrent() {
+    m_stale = false;
     const int generation = ++m_generation;
     if (m_player)
         m_player->stop();
@@ -267,15 +298,30 @@ void ReadAloud::synthesize(int block, int sentence, const QString &text) {
     const QString key = keyOf(block, sentence);
     if (m_ready.contains(key) || (m_making.contains(key) && m_making.value(key)))
         return;
-    const QString binary = piperBinary();
+    const bool kokoro = m_voice.startsWith("kokoro:");
+    QString binary, pack, dir;
+    if (kokoro) {
+        for (const QString &d : std::as_const(m_voiceDirs)) {
+            if (QFileInfo(Kokoro::engineProgram(d)).isExecutable()) {
+                binary = Kokoro::engineProgram(d);
+                pack = m_voice.section(':', 1, 1);
+                dir = d + "/kokoro/" + pack;
+                break;
+            }
+        }
+    } else {
+        binary = piperBinary();
+    }
     if (binary.isEmpty())
-        return setError(tr("Piper isn't set up"));
+        return setError(kokoro ? tr("That Kokoro voice isn't downloaded") : tr("Piper isn't set up"));
     auto *process = new QProcess(this);
     m_making.insert(key, process);
-    // Piper's own libraries sit beside it.
+    // Each engine's own libraries sit beside it (Kokoro's in lib/).
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    const QString libs = QFileInfo(binary).absolutePath();
-    env.insert("LD_LIBRARY_PATH", libs + (env.contains("LD_LIBRARY_PATH") ? ':' + env.value("LD_LIBRARY_PATH") : QString()));
+    const QString libs = QFileInfo(binary).absolutePath() + (kokoro ? "/../lib" : "");
+    // An empty one kept after ours would mean the current folder.
+    const QString had = env.value("LD_LIBRARY_PATH");
+    env.insert("LD_LIBRARY_PATH", had.isEmpty() ? libs : libs + ':' + had);
     process->setProcessEnvironment(env);
     const QString out = m_temp.filePath(QString("%1-%2-%3.wav").arg(block).arg(sentence).arg(m_generation));
     const QString voice = m_voice;
@@ -286,7 +332,7 @@ void ReadAloud::synthesize(int block, int sentence, const QString &text) {
             return;    // made in a voice since put down
         if (code != 0 || !QFileInfo::exists(out)) {
             const QStringList err = QString::fromUtf8(process->readAllStandardError()).trimmed().split('\n');
-            setError(tr("Piper couldn't read that: %1").arg(err.last().left(200)));
+            setError(tr("The voice couldn't read that: %1").arg(err.last().left(200)));
             stop();
             return;
         }
@@ -297,9 +343,24 @@ void ReadAloud::synthesize(int block, int sentence, const QString &text) {
             playFile(out);
     });
     // Piper's pace is a length: 0.5 reads twice as fast.
-    process->start(binary, {"--model", m_voice, "--output_file", out,
-                            "--length_scale", QString::number(1.0 / m_speed, 'f', 3)});
-    process->write(text.toUtf8());
+    const QString length = QString::number(1.0 / m_speed, 'f', 3);
+    if (kokoro) {
+        int speaker = 0;
+        const auto speakers = Kokoro::speakers();
+        for (int i = 0; i < speakers.size(); ++i)
+            if (speakers.at(i).first == m_voice.section(':', 2))
+                speaker = i;
+        const QString model = pack == "small" ? "model.int8.onnx" : "model.onnx";
+        // The text is the last argument, after "--" so it is never an option.
+        process->start(binary, {"--kokoro-model=" + dir + '/' + model, "--kokoro-voices=" + dir + "/voices.bin",
+                                "--kokoro-tokens=" + dir + "/tokens.txt", "--kokoro-data-dir=" + dir + "/espeak-ng-data",
+                                "--kokoro-length-scale=" + length, "--sid=" + QString::number(speaker),
+                                "--num-threads=" + QString::number(qBound(2, QThread::idealThreadCount() / 2, 8)),
+                                "--output-filename=" + out, "--", text});
+    } else {
+        process->start(binary, {"--model", m_voice, "--output_file", out, "--length_scale", length});
+        process->write(text.toUtf8());
+    }
     process->closeWriteChannel();
 }
 
@@ -369,7 +430,9 @@ void ReadAloud::resume() {
         m_follow.start();
         return;
     }
-    if (m_speech && m_voice.startsWith("system:"))
+    if (m_stale)
+        speakCurrent();
+    else if (m_speech && m_voice.startsWith("system:"))
         m_speech->resume();
     else if (m_player && m_player->mediaStatus() != QMediaPlayer::NoMedia && m_player->mediaStatus() != QMediaPlayer::EndOfMedia)
         m_player->play();
