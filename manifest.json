@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "rushi.songbook",
   "name": "Songbook",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "author": "Rushi Sompura",
   "license": "MIT",
   "description": "Music, world radio and books in one small card: your folders, YouTube, audiobooks and read-aloud. Needs a one-time build.",
