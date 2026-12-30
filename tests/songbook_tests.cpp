@@ -5090,6 +5090,32 @@ private slots:
         qunsetenv("FAKE_PIPER_ARGS");
     }
 
+    void aBooksTextIsNeverAnArgumentOfKokoro() {
+        // Every user of a computer can read a program's arguments.
+        QTemporaryDir dir;
+        const QString voices = dir.filePath("voices");
+        QVERIFY(QDir().mkpath(voices + "/kokoro/engine/bin"));
+        QVERIFY(QDir().mkpath(voices + "/kokoro/full"));
+        QVERIFY(write(Kokoro::engineProgram(voices), "#!/bin/sh\n"));
+        QVERIFY(write(dir.filePath("helper"), "#!/bin/sh\n"
+                                              "echo \"$@\" > \"$(dirname \"$0\")/args\"\n"
+                                              "cat > \"$(dirname \"$0\")/text\"\nexit 1\n"));
+        const auto run = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+        QVERIFY(QFile(Kokoro::engineProgram(voices)).setPermissions(run));
+        QVERIFY(QFile(dir.filePath("helper")).setPermissions(run));
+        ReadAloud aloud({voices}, "kokoro:full:am_adam");
+        aloud.useKokoroHelper(dir.filePath("helper"));
+        aloud.setMuted(true);
+        aloud.start({"Secretword."}, 0, 0);
+        QTRY_VERIFY(!aloud.error().isEmpty());    // the stand-in makes no sound
+        QFile args(dir.filePath("args")), text(dir.filePath("text"));
+        QVERIFY(args.open(QIODevice::ReadOnly) && text.open(QIODevice::ReadOnly));
+        const QByteArray said = args.readAll();
+        QVERIFY(said.startsWith("--kokoro-say "));
+        QVERIFY(!said.contains("Secretword"));
+        QCOMPARE(text.readAll().trimmed(), QByteArray("Secretword."));
+    }
+
     void sleepStopsAfterItsTimeOrAtTheEnd() {
         QTemporaryDir dir;
         QVERIFY(tone(dir.filePath("a.opus"), 1));

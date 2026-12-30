@@ -2,6 +2,7 @@
 
 #include "audiobooks.h"
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -48,6 +49,8 @@ public:
     // holding piper/ and models/). `voice`: the model, or "system:<name>".
     ReadAloud(const QStringList &voiceDirs, const QString &voice, QObject *parent = nullptr);
     ~ReadAloud() override;
+    // A test's stand-in for this program, which speaks Kokoro (kokorosay.h).
+    void useKokoroHelper(const QString &program) { m_kokoroHelper = program; }
     void useSystemPiper() { m_systemPiper = true; findVoices(); }
 
     // A paragraph's sentences, as the Python Songbook's reader split them
@@ -122,6 +125,7 @@ private:
 
     QStringList m_voiceDirs;
     bool m_systemPiper = false;
+    QString m_kokoroHelper = QCoreApplication::applicationFilePath();
     QString m_voice, m_error;
     QVariantList m_voices;
     QStringList m_blocks;

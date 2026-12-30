@@ -21,9 +21,11 @@ file(GLOB songbook_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM songbook_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(songbook_core STATIC ${songbook_sources})
 target_include_directories(songbook_core PUBLIC src)
+# Kokoro's interface, for the types only: the library comes with the voice.
+target_include_directories(songbook_core PRIVATE third_party)
 target_link_libraries(songbook_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
-  Qt6::Multimedia Qt6::Concurrent Qt6::Sql Qt6::Xml Qt6::TextToSpeech Qt6::Pdf PkgConfig::LIBZIP)
+  Qt6::Multimedia Qt6::Concurrent Qt6::Sql Qt6::Xml Qt6::TextToSpeech Qt6::Pdf PkgConfig::LIBZIP ${CMAKE_DL_LIBS})
 target_compile_options(songbook_core PUBLIC -Wall -Wextra)
 
 add_executable(songbook src/main.cpp src/resources.qrc)

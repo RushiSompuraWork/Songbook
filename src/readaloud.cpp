@@ -1,5 +1,6 @@
 #include "readaloud.h"
 #include "kokoro.h"
+#include "kokorosay.h"
 
 #include <QStandardPaths>
 #include <QAudioOutput>
@@ -351,12 +352,11 @@ void ReadAloud::synthesize(int block, int sentence, const QString &text) {
             if (speakers.at(i).first == m_voice.section(':', 2))
                 speaker = i;
         const QString model = pack == "small" ? "model.int8.onnx" : "model.onnx";
-        // The text is the last argument, after "--" so it is never an option.
-        process->start(binary, {"--kokoro-model=" + dir + '/' + model, "--kokoro-voices=" + dir + "/voices.bin",
-                                "--kokoro-tokens=" + dir + "/tokens.txt", "--kokoro-data-dir=" + dir + "/espeak-ng-data",
-                                "--kokoro-length-scale=" + length, "--sid=" + QString::number(speaker),
-                                "--num-threads=" + QString::number(qBound(2, QThread::idealThreadCount() / 2, 8)),
-                                "--output-filename=" + out, "--", text});
+        // The text goes in on standard input: arguments are open to every user.
+        process->start(m_kokoroHelper, {KokoroSay::flag, QFileInfo(binary).absolutePath() + "/../lib/libsherpa-onnx-c-api.so",
+                                        dir, model, QString::number(speaker), length,
+                                        QString::number(qBound(2, QThread::idealThreadCount() / 2, 8)), out});
+        process->write(text.toUtf8());
     } else {
         process->start(binary, {"--model", m_voice, "--output_file", out, "--length_scale", length});
         process->write(text.toUtf8());

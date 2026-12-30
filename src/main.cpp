@@ -41,6 +41,7 @@
 #include "loudness.h"
 #include "imports.h"
 #include "indexer.h"
+#include "kokorosay.h"
 #include "library.h"
 #include "lyrics.h"
 #include "backup.h"
@@ -70,6 +71,13 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // One sentence for the read-aloud, in a process of its own.
+    if (argc > 1 && qstrcmp(argv[1], KokoroSay::flag) == 0) {
+        QStringList rest;
+        for (int i = 2; i < argc; ++i)
+            rest << QString::fromLocal8Bit(argv[i]);
+        return KokoroSay::run(rest);
+    }
     // A command needs no window (and no display): answered without one.
     QStringList args;
     for (int i = 1; i < argc; ++i)
